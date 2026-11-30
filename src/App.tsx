@@ -336,12 +336,21 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
 
   useEffect(() => {
     const handlePaymentReturn = () => {
+      // ✅ CORRECTION DU 404 : On vérifie si on est sur la page de callback
+      const path = window.location.pathname;
       const params = new URLSearchParams(window.location.search);
       const isSuccess = params.get('payment_success') === 'true';
       const isCancelled = params.get('payment_cancelled') === 'true';
       const subscriptionId = params.get('subscription_id');
-      if (isSuccess || subscriptionId) setShowPaymentSuccess(true);
-      else if (isCancelled) setShowPaymentCancel(true);
+
+      if (path === '/auth/callback' || isSuccess || subscriptionId) {
+        setShowPaymentSuccess(true);
+        // Optionnel : on nettoie l'URL pour ne pas garder /auth/callback en mémoire
+        window.history.replaceState({}, document.title, '/');
+      } else if (isCancelled) {
+        setShowPaymentCancel(true);
+        window.history.replaceState({}, document.title, '/');
+      }
     };
     handlePaymentReturn();
   }, []);
@@ -385,7 +394,6 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
   };
 
   // Chargement sécurisé du rôle et du type pour CHAQUE utilisateur connecté.
-  // Un type absent/inconnu reste null : il ne devient jamais automatiquement Salon.
   useEffect(() => {
     let cancelled = false;
     setCheckingAdmin(true);
@@ -686,9 +694,37 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
       )}
 
       <div className="min-h-[100dvh] bg-zinc-950 overflow-x-hidden">
-        {/* HEADER */}
+        {/* ✅ HEADER RESTAURÉ */}
         <header className="bg-black border-b border-zinc-800 sticky top-0 z-40">
-          {/* ... header identique ... */}
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div className="flex items-center justify-between h-16">
+              <div className="flex items-center gap-3">
+                <div className="w-9 h-9 bg-white rounded-xl flex items-center justify-center">
+                  <Scissors className="w-5 h-5 text-black" />
+                </div>
+                <div>
+                  <h1 className="text-white font-bold text-lg leading-tight">{salonName}</h1>
+                  <p className="text-zinc-500 text-[10px]">
+                    {isBarber ? 'Espace Barber' : 'Gestion de salon'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-1.5 sm:gap-2">
+                <button onClick={handleShare} className="p-2 text-zinc-400 hover:text-white rounded-lg hover:bg-zinc-800 transition" title="Partager">
+                  {copied ? <Check className="w-5 h-5 text-green-400" /> : <Share2 className="w-5 h-5" />}
+                </button>
+
+                <button onClick={() => setShowChangePassword(true)} className="p-2 text-zinc-400 hover:text-white rounded-lg hover:bg-zinc-800 transition" title="Changer le mot de passe">
+                  <KeyRound className="w-5 h-5" />
+                </button>
+
+                <button onClick={onLogout} className="p-2 text-zinc-400 hover:text-red-400 rounded-lg hover:bg-zinc-800 transition" title="Se déconnecter">
+                  <LogOut className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+          </div>
         </header>
 
         <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-[calc(4rem+env(safe-area-inset-bottom))] w-full overflow-x-hidden">
