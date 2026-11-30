@@ -79,17 +79,10 @@ export function SubscribePage({
 
   const isSubmittingRef = useRef(false);
 
-  // Garde toujours la dernière version de onSubscribed sans relancer le polling
-  const onSubscribedRef = useRef(onSubscribed);
-  useEffect(() => {
-    onSubscribedRef.current = onSubscribed;
-  }, [onSubscribed]);
-
   const isBarber = accountType === 'barber';
   const salonName = userFullName?.trim() || userEmail || 'LA COUPE';
 
   const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
-  const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
 
   // SASPAY
   const edgeFunctionUrl = supabaseUrl
@@ -426,7 +419,7 @@ export function SubscribePage({
   }, [userId, accountType, profileLoaded, profileUserId, editingType]);
 
   // =====================================================
-  // 5. VÉRIFICATION DU PAIEMENT (polling toutes les 5 s)
+  // 5. VÉRIFICATION DU PAIEMENT
   // =====================================================
 
   useEffect(() => {
@@ -434,62 +427,50 @@ export function SubscribePage({
 
     let attempts = 0;
     let cancelled = false;
-    let checking = false;
 
-    const checkSubscription = async () => {
-      if (checking) return;
-      checking = true;
-
-      try {
-        const { data, error: statusError } = await supabase
-          .from('subscriptions')
-          .select('status')
-          .eq('id', subscriptionId)
-          .eq('user_id', userId)
-          .maybeSingle();
-
-        if (cancelled) return;
-        if (statusError) throw statusError;
-
-        if (data?.status === 'active') {
-          onSubscribedRef.current();
-        } else if (data?.status === 'cancelled') {
-          setSubscriptionId(null);
-          setSelectedPlan(null);
-          setPaymentMethod(null);
-          setStep('choose');
-          setError(
-            'Cette tentative est annulée. Si Wave a débité votre compte, contactez le support avant de recommencer.'
-          );
-        }
-      } catch (statusError) {
-        if (!cancelled) {
-          console.error('[SASPAY] Vérification abonnement :', statusError);
-        }
-      } finally {
-        checking = false;
-      }
-    };
-
-    checkSubscription();
-
-    const interval = setInterval(() => {
+    const interval = setInterval(async () => {
       attempts++;
-      if (attempts >= 60) {
+
+      const { data, error: statusError } = await supabase
+        .from('subscriptions')
+        .select('status')
+        .eq('id', subscriptionId)
+        .eq('user_id', userId)
+        .maybeSingle();
+
+      if (cancelled) return;
+
+      if (statusError) {
+        console.error('[SASPAY] Vérification :', statusError);
+      }
+
+      if (data?.status === 'active') {
         clearInterval(interval);
+        onSubscribed();
+      } else if (data?.status === 'cancelled') {
+        clearInterval(interval);
+        setError('Le paiement a été annulé.');
+        setStep('choose');
+        setLoading(false);
+        isSubmittingRef.current = false;
+      } else if (attempts >= 60) {
+        clearInterval(interval);
+
         setError(
           'Le paiement prend plus de temps que prévu. Vérifiez votre compte avant de réessayer.'
         );
-        return;
+
+        setStep('choose');
+        setLoading(false);
+        isSubmittingRef.current = false;
       }
-      checkSubscription();
     }, 5000);
 
     return () => {
       cancelled = true;
       clearInterval(interval);
     };
-  }, [step, subscriptionId, userId]);
+  }, [step, subscriptionId, userId, onSubscribed]);
 
   // =====================================================
   // 6. ESSAI GRATUIT
@@ -550,7 +531,7 @@ export function SubscribePage({
         );
       }
 
-      onSubscribedRef.current();
+      onSubscribed();
     } catch (e: any) {
       setError(
         e.message ?? "Erreur lors de l'activation de l'essai gratuit."
@@ -581,20 +562,23 @@ export function SubscribePage({
       return;
     }
 
-    if (!edgeFunctionUrl || !supabaseAnonKey) {
+    if (!edgeFunctionUrl) {
       setError('Configuration Supabase manquante.');
       return;
     }
 
-    // Nettoyage et validation stricte du téléphone (doit faire 9 chiffres)
-    const cleanPhone = phone.replace(/\D/g, '');
-    
-    if (!/^(70|75|76|77|78)\d{7}$/.test(cleanPhone)) {
-      setError('Numéro sénégalais invalide. Il doit comporter 9 chiffres (ex: 77 000 00 00).');
+    const cleanPhone = phone.replace(/\s/g, '').replace(/-/g, '');
+
+    const internationalPhone = cleanPhone.startsWith('+221')
+      ? cleanPhone
+      : cleanPhone.startsWith('221')
+        ? `+${cleanPhone}`
+        : `+221${cleanPhone}`;
+
+    if (!/^\+221(70|75|76|77|78)\d{7}$/.test(internationalPhone)) {
+      setError('Numéro sénégalais invalide. Exemple : +221770000000.');
       return;
     }
-
-    const internationalPhone = `+221${cleanPhone}`;
 
     isSubmittingRef.current = true;
     setError('');
@@ -646,82 +630,38 @@ export function SubscribePage({
         throw new Error('Cette formule est indisponible.');
       }
 
-      // ---------------------------------------------------
-      // Réutiliser la tentative en attente au lieu d'en créer
-      // une 2e
-      // ---------------------------------------------------
-      const { data: existing, error: existingErr } = await supabase
+      // Nettoyage des anciennes tentatives en attente.
+      const { error: cleanupErr } = await supabase
         .from('subscriptions')
-        .select('id, plan_id')
+        .update({ status: 'cancelled' })
         .eq('user_id', userId)
-        .eq('status', 'pending')
-        .eq('is_free_trial', false)
-        .order('id', { ascending: false })
-        .limit(1)
-        .maybeSingle();
+        .eq('status', 'pending');
 
-      if (existingErr) throw existingErr;
-
-      let sub: { id: number };
-
-      if (existing && existing.plan_id === selectedPlan.id) {
-        sub = existing;
-      } else {
-        if (existing) {
-          const { error: cancelOldSubErr } = await supabase
-            .from('subscriptions')
-            .update({ status: 'cancelled' })
-            .eq('id', existing.id)
-            .eq('user_id', userId)
-            .eq('status', 'pending');
-
-          if (cancelOldSubErr) throw cancelOldSubErr;
-
-          const { error: cancelOldPayErr } = await supabase
-            .from('payments')
-            .update({ status: 'cancelled' })
-            .eq('subscription_id', existing.id)
-            .eq('user_id', userId)
-            .eq('status', 'pending');
-
-          if (cancelOldPayErr) {
-            console.error(
-              '[SASPAY] Erreur annulation ancien paiement :',
-              cancelOldPayErr
-            );
-          }
-        }
-
-        const { data: created, error: subErr } = await supabase
-          .from('subscriptions')
-          .insert({
-            user_id: userId,
-            plan_id: selectedPlan.id,
-            status: 'pending',
-            is_free_trial: false,
-          })
-          .select('id')
-          .single();
-
-        if (subErr) throw subErr;
-        sub = created;
+      if (cleanupErr) {
+        console.warn('Nettoyage pending :', cleanupErr.message);
       }
+
+      // Création abonnement.
+      const { data: sub, error: subErr } = await supabase
+        .from('subscriptions')
+        .insert({
+          user_id: userId,
+          plan_id: selectedPlan.id,
+          status: 'pending',
+          is_free_trial: false,
+        })
+        .select()
+        .single();
+
+      if (subErr) throw subErr;
 
       createdSubscriptionId = sub.id;
       setSubscriptionId(sub.id);
 
-      const { data: pendingPay, error: pendingPayErr } = await supabase
+      // Création paiement.
+      const { error: payErr } = await supabase
         .from('payments')
-        .select('id')
-        .eq('subscription_id', sub.id)
-        .eq('status', 'pending')
-        .limit(1)
-        .maybeSingle();
-
-      if (pendingPayErr) throw pendingPayErr;
-
-      if (!pendingPay) {
-        const { error: payErr } = await supabase.from('payments').insert({
+        .insert({
           user_id: userId,
           subscription_id: sub.id,
           amount: selectedPlan.price,
@@ -729,13 +669,7 @@ export function SubscribePage({
           status: 'pending',
         });
 
-        if (payErr) throw payErr;
-      } else {
-        await supabase
-          .from('payments')
-          .update({ provider: paymentMethod })
-          .eq('id', pendingPay.id);
-      }
+      if (payErr) throw payErr;
 
       const nameParts = (userFullName || 'Client LA COUPE')
         .trim()
@@ -754,15 +688,19 @@ export function SubscribePage({
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${session.access_token}`,
-          apikey: supabaseAnonKey,
+          apikey: import.meta.env.VITE_SUPABASE_ANON_KEY,
         },
         body: JSON.stringify({
+          amount: selectedPlan.price,
           phone: internationalPhone,
           firstName,
           lastName,
           email: userEmail,
+          description: `Abonnement ${selectedPlan.name} - LA COUPE`,
           network,
           subscription_id: sub.id,
+          plan_id: selectedPlan.id,
+          account_type: accountType,
         }),
       });
 
@@ -784,77 +722,48 @@ export function SubscribePage({
             ? data.error
             : JSON.stringify(data.error || data);
 
-        const hostInfo = data?.diagnostic?.checkout_hostname
-          ? ` — Hôte de paiement reçu : ${data.diagnostic.checkout_hostname}`
-          : '';
-
-        const requestInfo = data.request_id
-          ? ` (Référence : ${data.request_id})`
-          : '';
-
         throw new Error(
-          `${serverError || `Erreur serveur (${response.status}).`}${hostInfo}${requestInfo}`
+          serverError || `Erreur serveur (${response.status}).`
+        );
+      }
+
+      if (
+        !data.checkout_url ||
+        typeof data.checkout_url !== 'string'
+      ) {
+        throw new Error(
+          data.error || "SasPay n'a pas retourné de lien de paiement."
         );
       }
 
       setStep('pending');
-      setSubscriptionId(sub.id);
 
-      const checkoutUrl =
-        typeof data.checkout_url === 'string'
-          ? data.checkout_url.trim()
-          : '';
-
-      if (checkoutUrl) {
-        try {
-          const parsedCheckoutUrl = new URL(checkoutUrl);
-
-          const isAllowedUrl =
-            parsedCheckoutUrl.protocol === 'https:' &&
-            parsedCheckoutUrl.username === '' &&
-            parsedCheckoutUrl.password === '';
-
-          if (!isAllowedUrl) {
-            throw new Error(
-              `URL de paiement non sécurisée : ${parsedCheckoutUrl.hostname}`
-            );
-          }
-
-          redirecting = true;
-          console.info('[SASPAY] Redirection vers:', parsedCheckoutUrl.hostname);
-          
-          window.location.assign(parsedCheckoutUrl.toString());
-        } catch (urlError) {
-          console.error('[SASPAY] URL de redirection refusée :', urlError);
-
-          setError(
-            'Le paiement a été initié, mais SASPAY a renvoyé une adresse invalide. Ne payez pas une deuxième fois.'
-          );
-
-          setLoading(false);
-          isSubmittingRef.current = false;
-        }
-      } else {
-        setError(
-          'Demande envoyée. Confirmez sur votre téléphone. Nous attendons la confirmation.'
-        );
-      }
+      redirecting = true;
+      window.location.href = data.checkout_url;
     } catch (e: any) {
       console.error('[SASPAY] Erreur paiement :', e);
 
       if (createdSubscriptionId !== null) {
-        setSubscriptionId(createdSubscriptionId);
-        setStep('pending');
-        setError(
-          `${e.message || 'Réponse incertaine.'} Si votre compte a été débité, ne recommencez pas.`
-        );
-      } else {
-        setError(
-          e.message ||
-            "Une erreur est survenue avant la création du paiement."
-        );
-        setStep('choose');
+        const { error: cancelError } = await supabase
+          .from('subscriptions')
+          .update({ status: 'cancelled' })
+          .eq('id', createdSubscriptionId)
+          .eq('user_id', userId);
+
+        if (cancelError) {
+          console.error(
+            '[SASPAY] Impossible d’annuler la tentative :',
+            cancelError
+          );
+        }
       }
+
+      setError(
+        e.message ||
+          "Une erreur est survenue lors de l'initiation du paiement."
+      );
+
+      setStep('choose');
     } finally {
       if (!redirecting) {
         setLoading(false);
@@ -864,121 +773,7 @@ export function SubscribePage({
   };
 
   // =====================================================
-  // 8. ANNULATION MANUELLE
-  // =====================================================
-
-  const handleCancelPending = async () => {
-    if (!subscriptionId || loading || isSubmittingRef.current) return;
-
-    const confirmed = window.confirm(
-      'Voulez-vous vraiment annuler cette tentative ? Si votre compte Wave a déjà été débité, ne recommencez pas le paiement avant vérification.'
-    );
-
-    if (!confirmed) return;
-
-    setLoading(true);
-    setError('');
-
-    try {
-      const { data: currentSub, error: checkError } = await supabase
-        .from('subscriptions')
-        .select('status')
-        .eq('id', subscriptionId)
-        .eq('user_id', userId)
-        .maybeSingle();
-
-      if (checkError) throw checkError;
-
-      if (!currentSub) {
-        throw new Error('Abonnement introuvable.');
-      }
-
-      if (currentSub.status === 'active') {
-        onSubscribedRef.current();
-        return;
-      }
-
-      if (currentSub.status === 'cancelled') {
-        setSubscriptionId(null);
-        setSelectedPlan(null);
-        setPaymentMethod(null);
-        setStep('choose');
-        setError('Cette tentative est déjà annulée.');
-        return;
-      }
-
-      if (currentSub.status !== 'pending') {
-        throw new Error(
-          'Le statut de cette tentative ne permet pas son annulation.'
-        );
-      }
-
-      const { data: cancelledSub, error: cancelError } = await supabase
-        .from('subscriptions')
-        .update({ status: 'cancelled' })
-        .eq('id', subscriptionId)
-        .eq('user_id', userId)
-        .eq('status', 'pending')
-        .select('id')
-        .maybeSingle();
-
-      if (cancelError) throw cancelError;
-
-      if (!cancelledSub) {
-        const { data: latestSub, error: latestError } = await supabase
-          .from('subscriptions')
-          .select('status')
-          .eq('id', subscriptionId)
-          .eq('user_id', userId)
-          .maybeSingle();
-
-        if (latestError) throw latestError;
-
-        if (latestSub?.status === 'active') {
-          onSubscribedRef.current();
-          return;
-        }
-
-        if (latestSub?.status !== 'cancelled') {
-          throw new Error(
-            'Annulation non confirmée. Votre paiement reste en vérification.'
-          );
-        }
-      }
-
-      const { error: paymentError } = await supabase
-        .from('payments')
-        .update({ status: 'cancelled' })
-        .eq('subscription_id', subscriptionId)
-        .eq('user_id', userId)
-        .eq('status', 'pending');
-
-      if (paymentError) {
-        console.error(
-          '[SASPAY] Erreur mise à jour paiement :',
-          paymentError
-        );
-      }
-
-      setSubscriptionId(null);
-      setSelectedPlan(null);
-      setPaymentMethod(null);
-      setStep('choose');
-      setError(
-        'Votre tentative a été annulée dans LA COUPE. Si votre compte a été débité, contactez le support avant de recommencer.'
-      );
-    } catch (e: any) {
-      console.error('[SASPAY] Erreur annulation :', e);
-      setError(
-        e.message || 'Impossible de confirmer cette annulation.'
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  // =====================================================
-  // 9. NAVIGATION ET OUTILS
+  // 8. NAVIGATION ET OUTILS
   // =====================================================
 
   const handleLogout = async () => {
@@ -997,7 +792,10 @@ export function SubscribePage({
 
   const getSavingsPercent = (plan: Plan) => {
     if (isBarber) return 0;
-    if (!monthlyRef || plan.is_free || plan.duration_days < 365) return 0;
+
+    if (!monthlyRef || plan.is_free || plan.duration_days < 365) {
+      return 0;
+    }
 
     const pct = Math.round(
       (1 - plan.price / (monthlyRef.price * 12)) * 100
@@ -1025,11 +823,38 @@ export function SubscribePage({
     page: NavPage;
     salonOnly?: boolean;
   }[] = [
-    { id: 'home', label: 'Accueil', Icon: Home, page: 'publicHome' },
-    { id: 'services', label: 'Services', Icon: Scissors, page: 'home' },
-    { id: 'bookings', label: 'Réservations', Icon: CalendarCheck, page: 'bookings' },
-    { id: 'revenue', label: 'Revenus', Icon: TrendingUp, page: 'revenue', salonOnly: true },
-    { id: 'expenses', label: 'Dépenses', Icon: DollarSign, page: 'expenses', salonOnly: true },
+    {
+      id: 'home',
+      label: 'Accueil',
+      Icon: Home,
+      page: 'publicHome',
+    },
+    {
+      id: 'services',
+      label: 'Services',
+      Icon: Scissors,
+      page: 'home',
+    },
+    {
+      id: 'bookings',
+      label: 'Réservations',
+      Icon: CalendarCheck,
+      page: 'bookings',
+    },
+    {
+      id: 'revenue',
+      label: 'Revenus',
+      Icon: TrendingUp,
+      page: 'revenue',
+      salonOnly: true,
+    },
+    {
+      id: 'expenses',
+      label: 'Dépenses',
+      Icon: DollarSign,
+      page: 'expenses',
+      salonOnly: true,
+    },
   ];
 
   const visibleNavItems = navItems.filter(
@@ -1037,7 +862,7 @@ export function SubscribePage({
   );
 
   // =====================================================
-  // 10. CHARGEMENT
+  // 9. CHARGEMENT
   // =====================================================
 
   if (!profileLoaded || profileUserId !== userId) {
@@ -1049,7 +874,7 @@ export function SubscribePage({
   }
 
   // =====================================================
-  // 11. CHOIX DU TYPE DE COMPTE
+  // 10. CHOIX DU TYPE DE COMPTE
   // =====================================================
 
   if (!accountType || editingType) {
@@ -1074,7 +899,7 @@ export function SubscribePage({
   }
 
   // =====================================================
-  // 12. PROTECTION DES OFFRES
+  // 11. PROTECTION DES OFFRES
   // =====================================================
 
   const expectedPlansContext = `${userId}:${accountType}`;
@@ -1093,7 +918,7 @@ export function SubscribePage({
       : [];
 
   // =====================================================
-  // 13. AFFICHAGE
+  // 12. AFFICHAGE
   // =====================================================
 
   return (
@@ -1395,17 +1220,13 @@ export function SubscribePage({
                 Numéro de téléphone
               </label>
 
-              <div className="flex items-center w-full bg-zinc-800 text-white rounded-xl border border-zinc-600 focus-within:border-white transition overflow-hidden">
-                <span className="pl-4 pr-2 text-zinc-400 font-medium">+221</span>
-                <input
-                  type="tel"
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value.replace(/\D/g, '').slice(0, 9))}
-                  placeholder="77 000 00 00"
-                  maxLength={9}
-                  className="w-full bg-transparent py-3 pr-4 focus:outline-none"
-                />
-              </div>
+              <input
+                type="tel"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="77 000 00 00"
+                className="w-full bg-zinc-800 text-white rounded-xl px-4 py-3 border border-zinc-600 focus:outline-none focus:border-white transition"
+              />
             </div>
 
             {error && (
@@ -1426,7 +1247,7 @@ export function SubscribePage({
 
             <button
               onClick={handlePay}
-              disabled={loading || !paymentMethod || phone.length < 9}
+              disabled={loading || !paymentMethod || !phone.trim()}
               className="w-full bg-white text-black py-4 rounded-xl font-bold text-base hover:bg-zinc-200 transition disabled:opacity-50"
             >
               {loading ? (
@@ -1458,9 +1279,9 @@ export function SubscribePage({
             </h2>
 
             <p className="text-zinc-400 text-sm leading-relaxed max-w-sm mx-auto">
-              Si vous avez déjà confirmé le paiement, ne recommencez pas.
+              Confirmez le paiement sur votre téléphone.
               <br />
-              Votre abonnement sera activé après confirmation du paiement par SASPAY.
+              Votre abonnement sera activé après confirmation du paiement par le serveur.
             </p>
 
             <div className="mt-8 bg-zinc-900 border border-zinc-700 rounded-xl px-6 py-4 inline-block">
@@ -1478,40 +1299,6 @@ export function SubscribePage({
                 {error}
               </div>
             )}
-
-            {selectedPlan && (
-              <button
-                type="button"
-                onClick={() => {
-                  setError('');
-                  setStep('pay');
-                }}
-                disabled={loading}
-                className="mt-8 w-full bg-white text-black py-4 rounded-xl font-bold hover:bg-zinc-200 transition disabled:opacity-50"
-              >
-                Relancer le paiement
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={handleCancelPending}
-              disabled={loading}
-              className="mt-4 w-full border border-red-700 text-red-400 py-4 rounded-xl font-bold hover:bg-red-950 transition disabled:opacity-50"
-            >
-              {loading ? (
-                <span className="flex items-center justify-center gap-2">
-                  <Loader className="w-4 h-4 animate-spin" />
-                  Annulation en cours...
-                </span>
-              ) : (
-                'Annuler la tentative'
-              )}
-            </button>
-
-            <p className="text-zinc-600 text-xs mt-3">
-              Si votre compte a déjà été débité, contactez le support avant de recommencer.
-            </p>
           </div>
         )}
       </div>
