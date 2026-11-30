@@ -43,6 +43,24 @@ interface SubscribePageProps {
   onNavigateToLogin?: () => void;
 }
 
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function normalizeSenegalPhone(raw: string): string | null {
+  let phone = raw.trim().replace(/[\s\-().]/g, '');
+
+  if (phone.startsWith('00221')) {
+    phone = '+221' + phone.slice(5);
+  } else if (phone.startsWith('221') && !phone.startsWith('+221')) {
+    phone = '+' + phone;
+  } else if (/^(70|75|76|77|78)\d{7}$/.test(phone)) {
+    phone = '+221' + phone;
+  }
+
+  if (!/^\+221(70|75|76|77|78)\d{7}$/.test(phone)) return null;
+
+  return phone;
+}
+
 export function SubscribePage({
   userId,
   userEmail,
@@ -91,6 +109,9 @@ export function SubscribePage({
   const salonName = userFullName?.trim() || userEmail || 'LA COUPE';
 
   const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
+  const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as
+    | string
+    | undefined;
 
   // SASPAY
   const edgeFunctionUrl = supabaseUrl
@@ -630,21 +651,20 @@ export function SubscribePage({
       return;
     }
 
-    if (!edgeFunctionUrl) {
+    if (!edgeFunctionUrl || !supabaseAnonKey) {
       setError('Configuration Supabase manquante.');
       return;
     }
 
-    const cleanPhone = phone.replace(/\s/g, '').replace(/-/g, '');
+    const internationalPhone = normalizeSenegalPhone(phone);
 
-    const internationalPhone = cleanPhone.startsWith('+221')
-      ? cleanPhone
-      : cleanPhone.startsWith('221')
-        ? `+${cleanPhone}`
-        : `+221${cleanPhone}`;
-
-    if (!/^\+221(70|75|76|77|78)\d{7}$/.test(internationalPhone)) {
+    if (!internationalPhone) {
       setError('Numéro sénégalais invalide. Exemple : +221770000000.');
+      return;
+    }
+
+    if (!userEmail || !EMAIL_RE.test(userEmail)) {
+      setError('Adresse email invalide.');
       return;
     }
 
@@ -795,8 +815,8 @@ export function SubscribePage({
         .trim()
         .split(/\s+/);
 
-      const firstName = nameParts[0] || 'Client';
-      const lastName = nameParts.slice(1).join(' ') || 'LA COUPE';
+      const firstName = (nameParts[0] || 'Client').slice(0, 50);
+      const lastName = (nameParts.slice(1).join(' ') || 'LA COUPE').slice(0, 50);
 
       const network =
         paymentMethod === 'wave'
@@ -808,7 +828,7 @@ export function SubscribePage({
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${session.access_token}`,
-          apikey: import.meta.env.VITE_SUPABASE_ANON_KEY,
+          apikey: supabaseAnonKey,
         },
         body: JSON.stringify({
           phone: internationalPhone,
@@ -838,7 +858,6 @@ export function SubscribePage({
             ? data.error
             : JSON.stringify(data.error || data);
 
-        // Diagnostic renvoyé par l'edge function (hôte refusé, clés reçues...)
         const hostInfo = data?.diagnostic?.checkout_hostname
           ? ` — Hôte de paiement reçu : ${data.diagnostic.checkout_hostname}`
           : '';
@@ -852,6 +871,13 @@ export function SubscribePage({
         );
       }
 
+      // L'edge function peut renvoyer un payment_reference différent
+      // du subscriptionId (ex. sessionId SASPay). On conserve notre id local.
+      const providerRef =
+        typeof data.payment_reference === 'string'
+          ? data.payment_reference
+          : null;
+
       setStep('pending');
       setSubscriptionId(sub.id);
 
@@ -860,42 +886,51 @@ export function SubscribePage({
           ? data.checkout_url.trim()
           : '';
 
-      if (checkoutUrl) {
-        try {
-          const parsedCheckoutUrl = new URL(checkoutUrl);
-
-          // ✅ CORRECTION : On vérifie simplement que l'URL est sécurisée (HTTPS)
-          // au lieu de restreindre à des domaines spécifiques.
-          const isAllowedUrl =
-            parsedCheckoutUrl.protocol === 'https:' &&
-            parsedCheckoutUrl.username === '' &&
-            parsedCheckoutUrl.password === '';
-
-          if (!isAllowedUrl) {
-            throw new Error(
-              `URL de paiement non sécurisée : ${parsedCheckoutUrl.hostname}`
-            );
-          }
-
-          redirecting = true;
-          // Redirection vers SasPay / Wave
-          window.location.assign(parsedCheckoutUrl.toString());
-        } catch (urlError) {
-          console.error('[SASPAY] URL de redirection refusée :', urlError);
-
-          setError(
-            'Le paiement a été initié, mais SASPAY a renvoyé une adresse de redirection invalide. Ne payez pas une deuxième fois. Votre abonnement reste en attente de confirmation.'
-          );
-          
-          // On remet loading à false car on n'a pas pu rediriger
-          setLoading(false);
-          isSubmittingRef.current = false;
-        }
-      } else {
+      if (!checkoutUrl) {
         setError(
           'Demande de paiement envoyée. Confirmez sur votre téléphone si une notification est affichée. Nous attendons la confirmation SASPAY.'
         );
+        setLoading(false);
+        isSubmittingRef.current = false;
+        return;
       }
+
+      // Validation stricte côté client avant redirection.
+      let safeCheckoutUrl: URL | null = null;
+      try {
+        const parsed = new URL(checkoutUrl);
+        if (
+          parsed.protocol === 'https:' &&
+          parsed.username === '' &&
+          parsed.password === ''
+        ) {
+          safeCheckoutUrl = parsed;
+        }
+      } catch {
+        safeCheckoutUrl = null;
+      }
+
+      if (!safeCheckoutUrl) {
+        console.error('[SASPAY] URL de redirection refusée :', checkoutUrl);
+        setError(
+          'Le paiement a été initié, mais SASPAY a renvoyé une adresse de redirection invalide. Ne payez pas une deuxième fois. Votre abonnement reste en attente de confirmation.'
+        );
+        setLoading(false);
+        isSubmittingRef.current = false;
+        return;
+      }
+
+      // On log la référence provider (utile pour support), sans PII.
+      if (providerRef) {
+        console.info('[SASPAY] Session checkout initiée:', {
+          subscription_id: sub.id,
+          payment_reference: providerRef,
+          host: safeCheckoutUrl.hostname,
+        });
+      }
+
+      redirecting = true;
+      window.location.assign(safeCheckoutUrl.toString());
     } catch (e: any) {
       console.error('[SASPAY] Erreur paiement :', e);
 
@@ -937,7 +972,6 @@ export function SubscribePage({
     setError('');
 
     try {
-      // Vérifier le statut actuel avant toute modification.
       const { data: currentSub, error: checkError } = await supabase
         .from('subscriptions')
         .select('status')
@@ -971,7 +1005,6 @@ export function SubscribePage({
         );
       }
 
-      // Annuler uniquement si la tentative est encore pending.
       const { data: cancelledSub, error: cancelError } = await supabase
         .from('subscriptions')
         .update({ status: 'cancelled' })
@@ -983,8 +1016,6 @@ export function SubscribePage({
 
       if (cancelError) throw cancelError;
 
-      // Si aucune ligne n'a été modifiée, le webhook a peut-être
-      // changé le statut entre-temps. On vérifie à nouveau.
       if (!cancelledSub) {
         const { data: latestSub, error: latestError } = await supabase
           .from('subscriptions')
@@ -1007,7 +1038,6 @@ export function SubscribePage({
         }
       }
 
-      // Marquer comme annulés les paiements encore en attente.
       const { error: paymentError } = await supabase
         .from('payments')
         .update({ status: 'cancelled' })
