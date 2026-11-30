@@ -81,7 +81,7 @@ export function SubscribePage({
   const isSubmittingRef = useRef(false);
   const restoringPendingRef = useRef(false);
 
-  // Garde toujours la dernière version de onSubscribed sans relancer le polling
+  // Garde toujours la dernière version de onSubscribed.
   const onSubscribedRef = useRef(onSubscribed);
 
   useEffect(() => {
@@ -270,9 +270,8 @@ export function SubscribePage({
 
       if (!dbPlan) continue;
 
-      // Le prix affiché vient de BARBER_PLANS (front).
-      // Le serveur facture le prix de subscription_plans (base) :
-      // les deux doivent être identiques.
+      usedPlanIds.add(dbPlan.id);
+
       result.push({
         ...dbPlan,
         name: cfg.name,
@@ -432,8 +431,6 @@ export function SubscribePage({
   // 5. REPRISE ET VÉRIFICATION DU PAIEMENT
   // =====================================================
 
-  // Après un retour depuis Wave ou une réouverture de l'application,
-  // retrouver la dernière tentative en attente pour cet utilisateur.
   useEffect(() => {
     if (
       !profileLoaded ||
@@ -476,6 +473,7 @@ export function SubscribePage({
         setSubscriptionId(Number(pendingSub.id));
         setStep('pending');
         setError('');
+
         console.info('[SASPAY] Tentative de paiement en attente restaurée.');
       } catch (restoreError) {
         console.error('[SASPAY] Erreur reprise paiement :', restoreError);
@@ -493,8 +491,6 @@ export function SubscribePage({
   }, [profileLoaded, profileUserId, userId, accountType, subscriptionId]);
 
   // Vérifier immédiatement, puis toutes les 5 secondes.
-  // Ne jamais quitter l'écran d'attente automatiquement : un débit peut
-  // avoir eu lieu même si le webhook met du temps à confirmer le paiement.
   useEffect(() => {
     if (step !== 'pending' || !subscriptionId) return;
 
@@ -519,8 +515,12 @@ export function SubscribePage({
         if (data?.status === 'active') {
           onSubscribedRef.current();
         } else if (data?.status === 'cancelled') {
+          setSubscriptionId(null);
+          setSelectedPlan(null);
+          setPaymentMethod(null);
+          setStep('choose');
           setError(
-            'Cette tentative est indiquée comme annulée. Si Wave a débité votre compte, ne payez pas une deuxième fois et contactez le support pour vérifier la transaction.'
+            'Cette tentative est annulée. Si Wave a débité votre compte, contactez le support avant de recommencer.'
           );
         }
       } catch (statusError) {
@@ -574,7 +574,6 @@ export function SubscribePage({
         throw new Error('Vous avez déjà utilisé votre essai gratuit.');
       }
 
-      // Les dates sont de toute façon imposées par le trigger SQL côté serveur.
       const endDate = new Date(
         Date.now() + selectedPlan.duration_days * 24 * 60 * 60 * 1000
       ).toISOString();
@@ -700,10 +699,7 @@ export function SubscribePage({
         throw new Error('Cette formule est indisponible.');
       }
 
-      // Ne pas annuler les anciennes tentatives en attente :
-      // un paiement Wave peut avoir été débité sans retour immédiat du webhook.
-
-      // Création de l'abonnement.
+      // Ne pas annuler les anciennes tentatives automatiquement.
       const { data: sub, error: subErr } = await supabase
         .from('subscriptions')
         .insert({
@@ -720,7 +716,6 @@ export function SubscribePage({
       createdSubscriptionId = sub.id;
       setSubscriptionId(sub.id);
 
-      // Création du paiement.
       const { error: payErr } = await supabase
         .from('payments')
         .insert({
@@ -745,7 +740,6 @@ export function SubscribePage({
           ? 'wave_sn'
           : 'orange_money_sn';
 
-      // Le montant n'est plus envoyé : le serveur le relit en base.
       const response = await fetch(edgeFunctionUrl, {
         method: 'POST',
         headers: {
@@ -794,7 +788,6 @@ export function SubscribePage({
         );
       }
 
-      // La transaction reste en attente jusqu'à confirmation serveur.
       setStep('pending');
       setSubscriptionId(sub.id);
 
@@ -807,8 +800,6 @@ export function SubscribePage({
         try {
           const parsedCheckoutUrl = new URL(checkoutUrl);
 
-          // Autoriser les domaines officiels SASPAY et Wave.
-          // Refuser les domaines inconnus, les ports et identifiants intégrés.
           const allowedHosts = [
             'pay.saspay.me',
             'checkout.saspay.me',
@@ -845,9 +836,6 @@ export function SubscribePage({
     } catch (e: any) {
       console.error('[SASPAY] Erreur paiement :', e);
 
-      // IMPORTANT : ne jamais annuler automatiquement l'abonnement ici.
-      // L'appel SASPAY a pu être accepté et le compte Wave débité même si
-      // le navigateur n'a pas reçu une réponse exploitable.
       if (createdSubscriptionId !== null) {
         setSubscriptionId(createdSubscriptionId);
         setStep('pending');
@@ -870,7 +858,127 @@ export function SubscribePage({
   };
 
   // =====================================================
-  // 8. NAVIGATION ET OUTILS
+  // 8. ANNULATION MANUELLE D'UNE TENTATIVE
+  // =====================================================
+
+  const handleCancelPending = async () => {
+    if (!subscriptionId || loading || isSubmittingRef.current) return;
+
+    const confirmed = window.confirm(
+      'Voulez-vous vraiment annuler cette tentative ? Si votre compte Wave a déjà été débité, ne recommencez pas le paiement avant vérification.'
+    );
+
+    if (!confirmed) return;
+
+    setLoading(true);
+    setError('');
+
+    try {
+      // Vérifier le statut actuel avant toute modification.
+      const { data: currentSub, error: checkError } = await supabase
+        .from('subscriptions')
+        .select('status')
+        .eq('id', subscriptionId)
+        .eq('user_id', userId)
+        .maybeSingle();
+
+      if (checkError) throw checkError;
+
+      if (!currentSub) {
+        throw new Error('Abonnement introuvable.');
+      }
+
+      if (currentSub.status === 'active') {
+        onSubscribedRef.current();
+        return;
+      }
+
+      if (currentSub.status === 'cancelled') {
+        setSubscriptionId(null);
+        setSelectedPlan(null);
+        setPaymentMethod(null);
+        setStep('choose');
+        setError('Cette tentative est déjà annulée.');
+        return;
+      }
+
+      if (currentSub.status !== 'pending') {
+        throw new Error(
+          'Le statut de cette tentative ne permet pas son annulation.'
+        );
+      }
+
+      // Annuler uniquement si la tentative est encore pending.
+      const { data: cancelledSub, error: cancelError } = await supabase
+        .from('subscriptions')
+        .update({ status: 'cancelled' })
+        .eq('id', subscriptionId)
+        .eq('user_id', userId)
+        .eq('status', 'pending')
+        .select('id')
+        .maybeSingle();
+
+      if (cancelError) throw cancelError;
+
+      // Si aucune ligne n'a été modifiée, le webhook a peut-être
+      // changé le statut entre-temps. On vérifie à nouveau.
+      if (!cancelledSub) {
+        const { data: latestSub, error: latestError } = await supabase
+          .from('subscriptions')
+          .select('status')
+          .eq('id', subscriptionId)
+          .eq('user_id', userId)
+          .maybeSingle();
+
+        if (latestError) throw latestError;
+
+        if (latestSub?.status === 'active') {
+          onSubscribedRef.current();
+          return;
+        }
+
+        if (latestSub?.status !== 'cancelled') {
+          throw new Error(
+            'Annulation non confirmée. Votre paiement reste en vérification.'
+          );
+        }
+      }
+
+      // Marquer comme annulés les paiements encore en attente.
+      const { error: paymentError } = await supabase
+        .from('payments')
+        .update({ status: 'cancelled' })
+        .eq('subscription_id', subscriptionId)
+        .eq('user_id', userId)
+        .eq('status', 'pending');
+
+      if (paymentError) {
+        console.error(
+          '[SASPAY] Erreur mise à jour paiement :',
+          paymentError
+        );
+      }
+
+      setSubscriptionId(null);
+      setSelectedPlan(null);
+      setPaymentMethod(null);
+      setStep('choose');
+      setError(
+        'Votre tentative a été annulée dans LA COUPE. Si votre compte a été débité, contactez le support avant de recommencer.'
+      );
+    } catch (e: any) {
+      console.error('[SASPAY] Erreur annulation :', e);
+
+      setError(
+        e.message || 'Impossible de confirmer cette annulation.'
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  // =====================================================
+  // 9. NAVIGATION ET OUTILS
   // =====================================================
 
   const handleLogout = async () => {
@@ -959,7 +1067,7 @@ export function SubscribePage({
   );
 
   // =====================================================
-  // 9. CHARGEMENT
+  // 10. CHARGEMENT
   // =====================================================
 
   if (!profileLoaded || profileUserId !== userId) {
@@ -971,7 +1079,7 @@ export function SubscribePage({
   }
 
   // =====================================================
-  // 10. CHOIX DU TYPE DE COMPTE
+  // 11. CHOIX DU TYPE DE COMPTE
   // =====================================================
 
   if (!accountType || editingType) {
@@ -996,7 +1104,7 @@ export function SubscribePage({
   }
 
   // =====================================================
-  // 11. PROTECTION DES OFFRES
+  // 12. PROTECTION DES OFFRES
   // =====================================================
 
   const expectedPlansContext = `${userId}:${accountType}`;
@@ -1015,7 +1123,7 @@ export function SubscribePage({
       : [];
 
   // =====================================================
-  // 12. AFFICHAGE
+  // 13. AFFICHAGE
   // =====================================================
 
   return (
@@ -1338,7 +1446,7 @@ export function SubscribePage({
               </span>
 
               <span className="text-white text-xl font-bold">
-                {selectedPlan ? formatCFA(selectedPlan.price) : 'En vérification'}
+                {formatCFA(selectedPlan.price)}
               </span>
             </div>
 
@@ -1387,7 +1495,9 @@ export function SubscribePage({
               </p>
 
               <p className="text-white text-2xl font-bold">
-                {selectedPlan ? formatCFA(selectedPlan.price) : 'En vérification'}
+                {selectedPlan
+                  ? formatCFA(selectedPlan.price)
+                  : 'En vérification'}
               </p>
             </div>
 
@@ -1396,6 +1506,26 @@ export function SubscribePage({
                 {error}
               </div>
             )}
+
+            <button
+              type="button"
+              onClick={handleCancelPending}
+              disabled={loading}
+              className="mt-8 w-full border border-red-700 text-red-400 py-4 rounded-xl font-bold hover:bg-red-950 transition disabled:opacity-50"
+            >
+              {loading ? (
+                <span className="flex items-center justify-center gap-2">
+                  <Loader className="w-4 h-4 animate-spin" />
+                  Annulation en cours...
+                </span>
+              ) : (
+                'Annuler la tentative'
+              )}
+            </button>
+
+            <p className="text-zinc-600 text-xs mt-3">
+              Si votre compte a déjà été débité, contactez le support avant de recommencer.
+            </p>
           </div>
         )}
       </div>
