@@ -1,4 +1,3 @@
-
 import { useState, useEffect, useRef } from 'react';
 import {
   Scissors,
@@ -42,6 +41,18 @@ interface SubscribePageProps {
   onNavigateToPage?: (page: NavPage) => void;
   isAuthenticated?: boolean;
   onNavigateToLogin?: () => void;
+}
+
+// Domaines autorisés pour la page de paiement (un domaine accepte ses sous-domaines).
+// Doit rester cohérent avec DEFAULT_CHECKOUT_DOMAINS de l'edge function.
+// Ajoutez ici le domaine Orange Money quand vous le connaissez.
+const ALLOWED_CHECKOUT_DOMAINS = ['saspay.me', 'wave.com'];
+
+function isAllowedCheckoutHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  return ALLOWED_CHECKOUT_DOMAINS.some(
+    (domain) => host === domain || host.endsWith('.' + domain)
+  );
 }
 
 export function SubscribePage({
@@ -699,26 +710,83 @@ export function SubscribePage({
         throw new Error('Cette formule est indisponible.');
       }
 
-      // Ne pas annuler les anciennes tentatives automatiquement.
-      const { data: sub, error: subErr } = await supabase
+      // ---------------------------------------------------
+      // Réutiliser la tentative en attente au lieu d'en créer
+      // une 2e (index unique one_pending_subscription_per_user).
+      // ---------------------------------------------------
+      const { data: existing, error: existingErr } = await supabase
         .from('subscriptions')
-        .insert({
-          user_id: userId,
-          plan_id: selectedPlan.id,
-          status: 'pending',
-          is_free_trial: false,
-        })
-        .select()
-        .single();
+        .select('id, plan_id')
+        .eq('user_id', userId)
+        .eq('status', 'pending')
+        .eq('is_free_trial', false)
+        .order('id', { ascending: false })
+        .limit(1)
+        .maybeSingle();
 
-      if (subErr) throw subErr;
+      if (existingErr) throw existingErr;
+
+      let sub: { id: number };
+
+      if (existing && existing.plan_id === selectedPlan.id) {
+        sub = existing;
+      } else {
+        if (existing) {
+          // Autre formule choisie : l'ancienne tentative est abandonnée.
+          const { error: cancelOldSubErr } = await supabase
+            .from('subscriptions')
+            .update({ status: 'cancelled' })
+            .eq('id', existing.id)
+            .eq('user_id', userId)
+            .eq('status', 'pending');
+
+          if (cancelOldSubErr) throw cancelOldSubErr;
+
+          const { error: cancelOldPayErr } = await supabase
+            .from('payments')
+            .update({ status: 'cancelled' })
+            .eq('subscription_id', existing.id)
+            .eq('user_id', userId)
+            .eq('status', 'pending');
+
+          if (cancelOldPayErr) {
+            console.error(
+              '[SASPAY] Erreur annulation ancien paiement :',
+              cancelOldPayErr
+            );
+          }
+        }
+
+        const { data: created, error: subErr } = await supabase
+          .from('subscriptions')
+          .insert({
+            user_id: userId,
+            plan_id: selectedPlan.id,
+            status: 'pending',
+            is_free_trial: false,
+          })
+          .select('id')
+          .single();
+
+        if (subErr) throw subErr;
+        sub = created;
+      }
 
       createdSubscriptionId = sub.id;
       setSubscriptionId(sub.id);
 
-      const { error: payErr } = await supabase
+      const { data: pendingPay, error: pendingPayErr } = await supabase
         .from('payments')
-        .insert({
+        .select('id')
+        .eq('subscription_id', sub.id)
+        .eq('status', 'pending')
+        .limit(1)
+        .maybeSingle();
+
+      if (pendingPayErr) throw pendingPayErr;
+
+      if (!pendingPay) {
+        const { error: payErr } = await supabase.from('payments').insert({
           user_id: userId,
           subscription_id: sub.id,
           amount: selectedPlan.price,
@@ -726,7 +794,14 @@ export function SubscribePage({
           status: 'pending',
         });
 
-      if (payErr) throw payErr;
+        if (payErr) throw payErr;
+      } else {
+        // Même tentative, le moyen de paiement a pu changer.
+        await supabase
+          .from('payments')
+          .update({ provider: paymentMethod })
+          .eq('id', pendingPay.id);
+      }
 
       const nameParts = (userFullName || 'Client LA COUPE')
         .trim()
@@ -775,16 +850,17 @@ export function SubscribePage({
             ? data.error
             : JSON.stringify(data.error || data);
 
+        // Diagnostic renvoyé par l'edge function (hôte refusé, clés reçues...)
+        const hostInfo = data?.diagnostic?.checkout_hostname
+          ? ` — Hôte de paiement reçu : ${data.diagnostic.checkout_hostname}`
+          : '';
+
         const requestInfo = data.request_id
           ? ` (Référence : ${data.request_id})`
           : '';
 
-        const providerInfo = Array.isArray(data.provider_response_keys)
-          ? ` — Champs reçus de SasPay : ${data.provider_response_keys.join(', ')}`
-          : '';
-
         throw new Error(
-          `${serverError || `Erreur serveur (${response.status}).`}${requestInfo}${providerInfo}`
+          `${serverError || `Erreur serveur (${response.status}).`}${hostInfo}${requestInfo}`
         );
       }
 
@@ -800,15 +876,9 @@ export function SubscribePage({
         try {
           const parsedCheckoutUrl = new URL(checkoutUrl);
 
-          const allowedHosts = [
-            'pay.saspay.me',
-            'checkout.saspay.me',
-            'pay.wave.com',
-          ];
-
           const isAllowedUrl =
             parsedCheckoutUrl.protocol === 'https:' &&
-            allowedHosts.includes(parsedCheckoutUrl.hostname) &&
+            isAllowedCheckoutHost(parsedCheckoutUrl.hostname) &&
             parsedCheckoutUrl.username === '' &&
             parsedCheckoutUrl.password === '' &&
             parsedCheckoutUrl.port === '';
@@ -1507,11 +1577,26 @@ export function SubscribePage({
               </div>
             )}
 
+            {/* Reprise de la même tentative (réutilisée par handlePay) */}
+            {selectedPlan && (
+              <button
+                type="button"
+                onClick={() => {
+                  setError('');
+                  setStep('pay');
+                }}
+                disabled={loading}
+                className="mt-8 w-full bg-white text-black py-4 rounded-xl font-bold hover:bg-zinc-200 transition disabled:opacity-50"
+              >
+                Relancer le paiement
+              </button>
+            )}
+
             <button
               type="button"
               onClick={handleCancelPending}
               disabled={loading}
-              className="mt-8 w-full border border-red-700 text-red-400 py-4 rounded-xl font-bold hover:bg-red-950 transition disabled:opacity-50"
+              className="mt-4 w-full border border-red-700 text-red-400 py-4 rounded-xl font-bold hover:bg-red-950 transition disabled:opacity-50"
             >
               {loading ? (
                 <span className="flex items-center justify-center gap-2">

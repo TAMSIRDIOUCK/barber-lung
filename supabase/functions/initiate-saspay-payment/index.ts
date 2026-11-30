@@ -6,6 +6,10 @@ const ALLOWED_ORIGINS = [
   "http://localhost:5173",
 ];
 
+const ALLOWED_CHECKOUT_HOSTS = [
+  "pay.saspay.me",
+];
+
 function corsFor(req: Request) {
   const origin = req.headers.get("Origin") ?? "";
 
@@ -41,11 +45,8 @@ function normalizePhone(value: unknown): string | null {
   }
 
   let phone = String(value).trim();
-
-  // Retirer espaces, tirets et parenthèses.
   phone = phone.replace(/[\s\-().]/g, "");
 
-  // Convertir les préfixes internationaux.
   if (phone.startsWith("00221")) {
     phone = "+221" + phone.slice(5);
   } else if (phone.startsWith("221") && !phone.startsWith("+221")) {
@@ -79,11 +80,9 @@ Deno.serve(async (req: Request) => {
   }
 
   if (req.method !== "POST") {
-    return jsonResponse(
-      req,
-      { error: "Méthode non autorisée" },
-      405,
-    );
+    return jsonResponse(req, {
+      error: "Méthode non autorisée",
+    }, 405);
   }
 
   try {
@@ -92,12 +91,7 @@ Deno.serve(async (req: Request) => {
     const SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
     const SASPAY_KEY = Deno.env.get("SASPAY_API_KEY");
 
-    if (
-      !SUPABASE_URL ||
-      !ANON_KEY ||
-      !SERVICE_ROLE_KEY ||
-      !SASPAY_KEY
-    ) {
+    if (!SUPABASE_URL || !ANON_KEY || !SERVICE_ROLE_KEY || !SASPAY_KEY) {
       console.error("Configuration serveur incomplète");
 
       return jsonResponse(req, {
@@ -105,7 +99,7 @@ Deno.serve(async (req: Request) => {
       }, 500);
     }
 
-    // 1. Vérification de la session utilisateur.
+    // 1. Vérifier la session utilisateur.
     const authHeader = req.headers.get("Authorization");
 
     if (!authHeader?.startsWith("Bearer ")) {
@@ -133,7 +127,7 @@ Deno.serve(async (req: Request) => {
       }, 401);
     }
 
-    // 2. Lecture du formulaire.
+    // 2. Lire le formulaire.
     let body: Record<string, unknown>;
 
     try {
@@ -160,7 +154,6 @@ Deno.serve(async (req: Request) => {
     const rawPhone = body.phone;
     const rawNetwork = body.network;
 
-    // 3. Vérification et normalisation de l'identifiant.
     const subscriptionId =
       typeof rawSubscriptionId === "string"
         ? rawSubscriptionId.trim()
@@ -169,59 +162,27 @@ Deno.serve(async (req: Request) => {
         : "";
 
     if (!subscriptionId) {
-      console.error("SASPAY diagnostic: subscription_id absent ou invalide", {
-        type: typeof rawSubscriptionId,
-        present: rawSubscriptionId !== undefined &&
-          rawSubscriptionId !== null,
-      });
-
       return jsonResponse(req, {
         error: "Identifiant d'abonnement invalide",
-        diagnostic: {
-          parameter: "subscription_id",
-          received_type: typeof rawSubscriptionId,
-        },
       }, 400);
     }
 
-    // 4. Vérification et normalisation du téléphone.
+    // 3. Vérifier le téléphone.
     const phone = normalizePhone(rawPhone);
 
     if (!phone) {
-      console.error("SASPAY diagnostic: téléphone invalide", {
-        type: typeof rawPhone,
-        present: rawPhone !== undefined && rawPhone !== null,
-      });
-
       return jsonResponse(req, {
         error: "Numéro de téléphone invalide",
-        diagnostic: {
-          parameter: "phone",
-          received_type: typeof rawPhone,
-          expected: "Numéro sénégalais valide",
-        },
       }, 400);
     }
 
-    // 5. Vérification du réseau de paiement.
+    // 4. Vérifier le réseau.
     if (
       typeof rawNetwork !== "string" ||
       !["wave_sn", "orange_money_sn"].includes(rawNetwork)
     ) {
-      console.error("SASPAY diagnostic: réseau invalide", {
-        received_type: typeof rawNetwork,
-        received_value: typeof rawNetwork === "string"
-          ? rawNetwork
-          : null,
-      });
-
       return jsonResponse(req, {
         error: "Réseau de paiement invalide",
-        diagnostic: {
-          parameter: "network",
-          received_type: typeof rawNetwork,
-          expected: ["wave_sn", "orange_money_sn"],
-        },
       }, 400);
     }
 
@@ -239,7 +200,7 @@ Deno.serve(async (req: Request) => {
       ? body.email.trim()
       : "";
 
-    // 6. Connexion administrateur Supabase.
+    // 5. Connexion administrateur Supabase.
     const admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
       auth: {
         persistSession: false,
@@ -247,7 +208,7 @@ Deno.serve(async (req: Request) => {
       },
     });
 
-    // 7. Vérification de l'abonnement.
+    // 6. Vérifier l'abonnement.
     const { data: sub, error: subError } = await admin
       .from("subscriptions")
       .select("id, user_id, status, plan_id")
@@ -271,7 +232,7 @@ Deno.serve(async (req: Request) => {
       }, 400);
     }
 
-    // 8. Vérification de la formule.
+    // 7. Vérifier la formule.
     const { data: plan, error: planError } = await admin
       .from("subscription_plans")
       .select("name, price, is_free, is_active")
@@ -294,7 +255,7 @@ Deno.serve(async (req: Request) => {
       }, 400);
     }
 
-    // 9. Vérification de l'adresse email.
+    // 8. Vérifier l'email.
     const customerEmail = user.email || email;
 
     if (!customerEmail || !customerEmail.includes("@")) {
@@ -303,7 +264,7 @@ Deno.serve(async (req: Request) => {
       }, 400);
     }
 
-    // 10. Préparation du paiement SASPAY.
+    // 9. Préparer le paiement SASPAY.
     const payload = {
       amount: String(plan.price),
       currency: "XOF",
@@ -325,7 +286,7 @@ Deno.serve(async (req: Request) => {
       phone_valid: true,
     });
 
-    // 11. Appel de l'API SASPAY.
+    // 10. Appeler SASPAY.
     const res = await fetch(
       "https://api.saspay.me/api/v1/payments/softpay/",
       {
@@ -346,25 +307,28 @@ Deno.serve(async (req: Request) => {
     try {
       data = JSON.parse(responseText);
     } catch {
-      data = { message: responseText };
+      data = { message: "Réponse SASPAY non JSON" };
     }
 
     console.log("SASPAY HTTP:", res.status);
 
     if (!res.ok) {
-      console.error("SASPAY error:", data);
+      console.error("SASPAY a refusé la requête:", {
+        httpStatus: res.status,
+        responseKeys: Object.keys(data),
+      });
 
       return jsonResponse(req, {
         error: "SASPAY a refusé le paiement",
-        details: data,
+        http_status: res.status,
       }, 502);
     }
 
-    // 12. Normaliser la réponse SASPAY.
-    // Certaines réponses placent les informations dans data.data.
+    // 11. Analyser la réponse SASPAY.
     const paymentData =
-      data.data && typeof data.data === "object" &&
-        !Array.isArray(data.data)
+      data.data &&
+      typeof data.data === "object" &&
+      !Array.isArray(data.data)
         ? data.data as Record<string, any>
         : data;
 
@@ -391,19 +355,30 @@ Deno.serve(async (req: Request) => {
       data.status ??
       "PENDING";
 
-    console.log("SASPAY réponse analysée:", {
+    let checkoutHostname: string | null = null;
+
+    if (
+      typeof checkoutUrlValue === "string" &&
+      checkoutUrlValue.trim().length > 0
+    ) {
+      try {
+        checkoutHostname = new URL(checkoutUrlValue.trim()).hostname;
+      } catch {
+        checkoutHostname = null;
+      }
+    }
+
+    console.log("SASPAY diagnostic:", {
       httpStatus: res.status,
-      hasCheckoutUrl: typeof checkoutUrlValue === "string" &&
-        checkoutUrlValue.trim().length > 0,
-      hasProviderReference: providerRef !== null &&
-        providerRef !== undefined,
+      hasCheckoutUrl: Boolean(checkoutUrlValue),
+      checkoutHostname,
+      hasProviderReference: providerRef !== null && providerRef !== undefined,
       providerStatus: String(providerStatus),
       responseKeys: Object.keys(data),
       paymentDataKeys: Object.keys(paymentData),
     });
 
-    // 13. Enregistrer la référence SASPAY dès qu'elle existe,
-    // même si SASPAY utilise le push téléphone sans URL.
+    // 12. Enregistrer la référence SASPAY.
     if (providerRef !== null && providerRef !== undefined) {
       const { error: updateError } = await admin
         .from("payments")
@@ -414,14 +389,13 @@ Deno.serve(async (req: Request) => {
         .eq("status", "pending");
 
       if (updateError) {
-        console.error(
-          "Erreur enregistrement référence paiement:",
-          updateError.message,
-        );
+        console.error("Erreur enregistrement référence paiement:", {
+          message: updateError.message,
+        });
       }
     }
 
-    // 14. Si SASPAY fournit un lien, le valider et le renvoyer.
+    // 13. Valider et retourner le lien de paiement.
     if (
       typeof checkoutUrlValue === "string" &&
       checkoutUrlValue.trim().length > 0
@@ -433,18 +407,33 @@ Deno.serve(async (req: Request) => {
 
         if (
           safeUrl.protocol !== "https:" ||
-          safeUrl.origin !== "https://pay.saspay.me" ||
+          !ALLOWED_CHECKOUT_HOSTS.includes(safeUrl.hostname) ||
           safeUrl.username !== "" ||
           safeUrl.password !== ""
         ) {
-          throw new Error("URL de paiement SASPAY non autorisée");
+          throw new Error("URL de paiement non autorisée");
         }
       } catch {
+        console.error("URL SASPAY refusée:", {
+          checkoutHostname,
+          protocol: (() => {
+            try {
+              return new URL(checkoutUrlValue.trim()).protocol;
+            } catch {
+              return null;
+            }
+          })(),
+          allowedHosts: ALLOWED_CHECKOUT_HOSTS,
+        });
+
         return jsonResponse(req, {
-          error: "SASPAY a retourné une URL de paiement invalide",
-          payment_reference: providerRef
-            ? String(providerRef)
-            : null,
+          error: "SASPAY a retourné une URL de paiement non autorisée",
+          diagnostic: {
+            checkout_hostname: checkoutHostname,
+            allowed_hosts: ALLOWED_CHECKOUT_HOSTS,
+            has_payment_reference: providerRef !== null &&
+              providerRef !== undefined,
+          },
         }, 502);
       }
 
@@ -461,9 +450,7 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    // 15. SASPAY peut envoyer une demande de paiement directement
-    // sur le téléphone. Dans ce cas, l'absence d'URL n'est pas
-    // une erreur si une référence de paiement a été créée.
+    // 14. Paiement sans lien, avec référence.
     if (providerRef !== null && providerRef !== undefined) {
       return jsonResponse(req, {
         success: true,
@@ -477,13 +464,11 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    // Sans URL ni référence, impossible de confirmer que SASPAY
-    // a créé une transaction : retourner un diagnostic exploitable.
-    console.error("SASPAY sans lien ni référence de paiement:", {
+    // 15. Aucune URL ni référence.
+    console.error("SASPAY sans lien ni référence:", {
       httpStatus: res.status,
       responseKeys: Object.keys(data),
       paymentDataKeys: Object.keys(paymentData),
-      providerMessage: paymentData.message ?? data.message ?? null,
     });
 
     return jsonResponse(req, {
@@ -495,7 +480,9 @@ Deno.serve(async (req: Request) => {
       },
     }, 502);
   } catch (error) {
-    console.error("Erreur interne SASPAY:", error);
+    console.error("Erreur interne SASPAY:", {
+      message: error instanceof Error ? error.message : "Erreur inconnue",
+    });
 
     return jsonResponse(req, {
       error: "Erreur interne lors de la création du paiement",
