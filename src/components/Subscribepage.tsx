@@ -43,24 +43,6 @@ interface SubscribePageProps {
   onNavigateToLogin?: () => void;
 }
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-function normalizeSenegalPhone(raw: string): string | null {
-  let phone = raw.trim().replace(/[\s\-().]/g, '');
-
-  if (phone.startsWith('00221')) {
-    phone = '+221' + phone.slice(5);
-  } else if (phone.startsWith('221') && !phone.startsWith('+221')) {
-    phone = '+' + phone;
-  } else if (/^(70|75|76|77|78)\d{7}$/.test(phone)) {
-    phone = '+221' + phone;
-  }
-
-  if (!/^\+221(70|75|76|77|78)\d{7}$/.test(phone)) return null;
-
-  return phone;
-}
-
 export function SubscribePage({
   userId,
   userEmail,
@@ -96,11 +78,9 @@ export function SubscribePage({
   const [hasUsedFreeTrial, setHasUsedFreeTrial] = useState(false);
 
   const isSubmittingRef = useRef(false);
-  const restoringPendingRef = useRef(false);
 
-  // Garde toujours la dernière version de onSubscribed.
+  // Garde toujours la dernière version de onSubscribed sans relancer le polling
   const onSubscribedRef = useRef(onSubscribed);
-
   useEffect(() => {
     onSubscribedRef.current = onSubscribed;
   }, [onSubscribed]);
@@ -448,72 +428,13 @@ export function SubscribePage({
   }, [userId, accountType, profileLoaded, profileUserId, editingType]);
 
   // =====================================================
-  // 5. REPRISE ET VÉRIFICATION DU PAIEMENT
+  // 5. VÉRIFICATION DU PAIEMENT (polling toutes les 5 s)
   // =====================================================
 
   useEffect(() => {
-    if (
-      !profileLoaded ||
-      profileUserId !== userId ||
-      !accountType ||
-      subscriptionId !== null ||
-      restoringPendingRef.current
-    ) {
-      return;
-    }
-
-    let cancelled = false;
-    restoringPendingRef.current = true;
-
-    const restorePendingSubscription = async () => {
-      try {
-        const { data: pendingSub, error: pendingError } = await supabase
-          .from('subscriptions')
-          .select('id, plan_id')
-          .eq('user_id', userId)
-          .eq('status', 'pending')
-          .eq('is_free_trial', false)
-          .order('id', { ascending: false })
-          .limit(1)
-          .maybeSingle();
-
-        if (pendingError) throw pendingError;
-        if (!pendingSub || cancelled) return;
-
-        const { data: plan, error: planError } = await supabase
-          .from('subscription_plans')
-          .select('*')
-          .eq('id', pendingSub.plan_id)
-          .maybeSingle();
-
-        if (planError) throw planError;
-        if (!plan || plan.account_type !== accountType || cancelled) return;
-
-        setSelectedPlan(plan as Plan);
-        setSubscriptionId(Number(pendingSub.id));
-        setStep('pending');
-        setError('');
-
-        console.info('[SASPAY] Tentative de paiement en attente restaurée.');
-      } catch (restoreError) {
-        console.error('[SASPAY] Erreur reprise paiement :', restoreError);
-      } finally {
-        restoringPendingRef.current = false;
-      }
-    };
-
-    restorePendingSubscription();
-
-    return () => {
-      cancelled = true;
-      restoringPendingRef.current = false;
-    };
-  }, [profileLoaded, profileUserId, userId, accountType, subscriptionId]);
-
-  // Vérifier immédiatement, puis toutes les 5 secondes.
-  useEffect(() => {
     if (step !== 'pending' || !subscriptionId) return;
 
+    let attempts = 0;
     let cancelled = false;
     let checking = false;
 
@@ -552,8 +473,20 @@ export function SubscribePage({
       }
     };
 
+    // Vérification immédiate
     checkSubscription();
-    const interval = setInterval(checkSubscription, 5000);
+
+    const interval = setInterval(() => {
+      attempts++;
+      if (attempts >= 60) {
+        clearInterval(interval);
+        setError(
+          'Le paiement prend plus de temps que prévu. Vérifiez votre compte avant de réessayer.'
+        );
+        return;
+      }
+      checkSubscription();
+    }, 5000);
 
     return () => {
       cancelled = true;
@@ -632,7 +565,7 @@ export function SubscribePage({
   };
 
   // =====================================================
-  // 7. PAIEMENT SASPAY
+  // 7. PAIEMENT SASPAY — LOGIQUE DE REDIRECTION RESTAURÉE
   // =====================================================
 
   const handlePay = async () => {
@@ -656,15 +589,16 @@ export function SubscribePage({
       return;
     }
 
-    const internationalPhone = normalizeSenegalPhone(phone);
+    const cleanPhone = phone.replace(/\s/g, '').replace(/-/g, '');
 
-    if (!internationalPhone) {
+    const internationalPhone = cleanPhone.startsWith('+221')
+      ? cleanPhone
+      : cleanPhone.startsWith('221')
+        ? `+${cleanPhone}`
+        : `+221${cleanPhone}`;
+
+    if (!/^\+221(70|75|76|77|78)\d{7}$/.test(internationalPhone)) {
       setError('Numéro sénégalais invalide. Exemple : +221770000000.');
-      return;
-    }
-
-    if (!userEmail || !EMAIL_RE.test(userEmail)) {
-      setError('Adresse email invalide.');
       return;
     }
 
@@ -740,7 +674,6 @@ export function SubscribePage({
         sub = existing;
       } else {
         if (existing) {
-          // Autre formule choisie : l'ancienne tentative est abandonnée.
           const { error: cancelOldSubErr } = await supabase
             .from('subscriptions')
             .update({ status: 'cancelled' })
@@ -804,7 +737,6 @@ export function SubscribePage({
 
         if (payErr) throw payErr;
       } else {
-        // Même tentative, le moyen de paiement a pu changer.
         await supabase
           .from('payments')
           .update({ provider: paymentMethod })
@@ -815,8 +747,8 @@ export function SubscribePage({
         .trim()
         .split(/\s+/);
 
-      const firstName = (nameParts[0] || 'Client').slice(0, 50);
-      const lastName = (nameParts.slice(1).join(' ') || 'LA COUPE').slice(0, 50);
+      const firstName = nameParts[0] || 'Client';
+      const lastName = nameParts.slice(1).join(' ') || 'LA COUPE';
 
       const network =
         paymentMethod === 'wave'
@@ -871,13 +803,6 @@ export function SubscribePage({
         );
       }
 
-      // L'edge function peut renvoyer un payment_reference différent
-      // du subscriptionId (ex. sessionId SASPay). On conserve notre id local.
-      const providerRef =
-        typeof data.payment_reference === 'string'
-          ? data.payment_reference
-          : null;
-
       setStep('pending');
       setSubscriptionId(sub.id);
 
@@ -886,51 +811,45 @@ export function SubscribePage({
           ? data.checkout_url.trim()
           : '';
 
-      if (!checkoutUrl) {
+      if (checkoutUrl) {
+        try {
+          const parsedCheckoutUrl = new URL(checkoutUrl);
+
+          const isAllowedUrl =
+            parsedCheckoutUrl.protocol === 'https:' &&
+            parsedCheckoutUrl.username === '' &&
+            parsedCheckoutUrl.password === '';
+
+          if (!isAllowedUrl) {
+            throw new Error(
+              `URL de paiement non sécurisée : ${parsedCheckoutUrl.hostname}`
+            );
+          }
+
+          redirecting = true;
+
+          console.info('[SASPAY] Redirection vers checkout:', {
+            host: parsedCheckoutUrl.hostname,
+            subscription_id: sub.id,
+          });
+
+          // ✅ REDIRECTION RESTAURÉE — c'est ce qui manquait
+          window.location.assign(parsedCheckoutUrl.toString());
+        } catch (urlError) {
+          console.error('[SASPAY] URL de redirection refusée :', urlError);
+
+          setError(
+            'Le paiement a été initié, mais SASPAY a renvoyé une adresse de redirection invalide. Ne payez pas une deuxième fois. Votre abonnement reste en attente de confirmation.'
+          );
+
+          setLoading(false);
+          isSubmittingRef.current = false;
+        }
+      } else {
         setError(
           'Demande de paiement envoyée. Confirmez sur votre téléphone si une notification est affichée. Nous attendons la confirmation SASPAY.'
         );
-        setLoading(false);
-        isSubmittingRef.current = false;
-        return;
       }
-
-      // Validation stricte côté client avant redirection.
-      let safeCheckoutUrl: URL | null = null;
-      try {
-        const parsed = new URL(checkoutUrl);
-        if (
-          parsed.protocol === 'https:' &&
-          parsed.username === '' &&
-          parsed.password === ''
-        ) {
-          safeCheckoutUrl = parsed;
-        }
-      } catch {
-        safeCheckoutUrl = null;
-      }
-
-      if (!safeCheckoutUrl) {
-        console.error('[SASPAY] URL de redirection refusée :', checkoutUrl);
-        setError(
-          'Le paiement a été initié, mais SASPAY a renvoyé une adresse de redirection invalide. Ne payez pas une deuxième fois. Votre abonnement reste en attente de confirmation.'
-        );
-        setLoading(false);
-        isSubmittingRef.current = false;
-        return;
-      }
-
-      // On log la référence provider (utile pour support), sans PII.
-      if (providerRef) {
-        console.info('[SASPAY] Session checkout initiée:', {
-          subscription_id: sub.id,
-          payment_reference: providerRef,
-          host: safeCheckoutUrl.hostname,
-        });
-      }
-
-      redirecting = true;
-      window.location.assign(safeCheckoutUrl.toString());
     } catch (e: any) {
       console.error('[SASPAY] Erreur paiement :', e);
 
@@ -1566,7 +1485,7 @@ export function SubscribePage({
 
         {/* ÉTAPE 3 : PAIEMENT EN ATTENTE */}
 
-        {step === 'pending' && (
+        {step === 'pending' && selectedPlan && (
           <div className="text-center py-12">
             <div className="w-16 h-16 bg-yellow-500/20 rounded-full flex items-center justify-center mx-auto mb-6">
               <Loader className="w-8 h-8 text-yellow-400 animate-spin" />
@@ -1588,9 +1507,7 @@ export function SubscribePage({
               </p>
 
               <p className="text-white text-2xl font-bold">
-                {selectedPlan
-                  ? formatCFA(selectedPlan.price)
-                  : 'En vérification'}
+                {formatCFA(selectedPlan.price)}
               </p>
             </div>
 
@@ -1600,7 +1517,6 @@ export function SubscribePage({
               </div>
             )}
 
-            {/* Reprise de la même tentative (réutilisée par handlePay) */}
             {selectedPlan && (
               <button
                 type="button"
