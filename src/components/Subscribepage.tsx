@@ -90,8 +90,9 @@ export function SubscribePage({
   const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
   const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
 
+  // ✅ Nouvelle Edge Function PayTech
   const edgeFunctionUrl = supabaseUrl
-    ? `${supabaseUrl.replace(/\/$/, '')}/functions/v1/initiate-saspay-payment`
+    ? `${supabaseUrl.replace(/\/$/, '')}/functions/v1/initiate-paytech-payment`
     : null;
 
   // =====================================================
@@ -364,10 +365,10 @@ export function SubscribePage({
           setSelectedPlan(null);
           setPaymentMethod(null);
           setStep('choose');
-          setError('Cette tentative est annulée. Si Wave a débité votre compte, contactez le support avant de recommencer.');
+          setError('Cette tentative est annulée. Si vous avez été débité, contactez le support avant de recommencer.');
         }
       } catch (statusError) {
-        if (!cancelled) console.error('[SASPAY] Vérification abonnement :', statusError);
+        if (!cancelled) console.error('[PAYTECH] Vérification abonnement :', statusError);
       } finally {
         checking = false;
       }
@@ -444,7 +445,7 @@ export function SubscribePage({
   };
 
   // =====================================================
-  // 7. PAIEMENT SASPAY (CORRIGÉ)
+  // 7. PAIEMENT PAYTECH (CORRIGÉ)
   // =====================================================
 
   const handlePay = async () => {
@@ -465,15 +466,15 @@ export function SubscribePage({
       return;
     }
 
-    // ✅ FORMAT STRICT : 9 chiffres
+    // ✅ Validation simple : 9 chiffres (PayTech gère la suite)
     const cleanPhone = phone.replace(/\D/g, '');
     if (!/^(70|75|76|77|78)\d{7}$/.test(cleanPhone)) {
       setError('Numéro sénégalais invalide. Il doit comporter 9 chiffres (ex: 77 000 00 00).');
       return;
     }
 
-    // ✅ ENVOI SANS LE "+" : 221771234567
-    const internationalPhone = `221${cleanPhone}`;
+    // ✅ Envoi avec le "+" (format standard pour PayTech)
+    const internationalPhone = `+221${cleanPhone}`;
 
     isSubmittingRef.current = true;
     setError('');
@@ -571,8 +572,7 @@ export function SubscribePage({
       const firstName = nameParts[0] || 'Client';
       const lastName = nameParts.slice(1).join(' ') || 'LA COUPE';
 
-      const network = paymentMethod === 'wave' ? 'wave_sn' : 'orange_money_sn';
-
+      // ✅ Appel à l'Edge Function PayTech
       const response = await fetch(edgeFunctionUrl, {
         method: 'POST',
         headers: {
@@ -581,11 +581,10 @@ export function SubscribePage({
           apikey: supabaseAnonKey,
         },
         body: JSON.stringify({
-          phone: internationalPhone, // 👈 Envoyé au format "221XXXXXXXXX"
+          phone: internationalPhone,
           firstName,
           lastName,
           email: userEmail,
-          network,
           subscription_id: sub.id,
         }),
       });
@@ -596,7 +595,7 @@ export function SubscribePage({
       try {
         data = responseText ? JSON.parse(responseText) : {};
       } catch {
-        throw new Error(`Réponse invalide du serveur SasPay : ${responseText.slice(0, 300)}`);
+        throw new Error(`Réponse invalide du serveur PayTech : ${responseText.slice(0, 300)}`);
       }
 
       if (!response.ok) {
@@ -617,12 +616,12 @@ export function SubscribePage({
           if (!isAllowedUrl) throw new Error(`URL non sécurisée : ${parsedCheckoutUrl.hostname}`);
 
           redirecting = true;
-          console.info('[SASPAY] Redirection vers:', parsedCheckoutUrl.hostname);
+          console.info('[PAYTECH] Redirection vers:', parsedCheckoutUrl.hostname);
           
           window.location.assign(parsedCheckoutUrl.toString());
         } catch (urlError) {
-          console.error('[SASPAY] URL refusée :', urlError);
-          setError('Le paiement a été initié, mais SASPAY a renvoyé une adresse invalide. Ne payez pas une deuxième fois.');
+          console.error('[PAYTECH] URL refusée :', urlError);
+          setError('Le paiement a été initié, mais PayTech a renvoyé une adresse invalide. Ne payez pas une deuxième fois.');
           setLoading(false);
           isSubmittingRef.current = false;
         }
@@ -630,7 +629,7 @@ export function SubscribePage({
         setError('Demande envoyée. Confirmez sur votre téléphone. Nous attendons la confirmation.');
       }
     } catch (e: any) {
-      console.error('[SASPAY] Erreur paiement :', e);
+      console.error('[PAYTECH] Erreur paiement :', e);
       if (createdSubscriptionId !== null) {
         setSubscriptionId(createdSubscriptionId);
         setStep('pending');
@@ -717,7 +716,7 @@ export function SubscribePage({
       setStep('choose');
       setError('Votre tentative a été annulée dans LA COUPE.');
     } catch (e: any) {
-      console.error('[SASPAY] Erreur annulation :', e);
+      console.error('[PAYTECH] Erreur annulation :', e);
       setError(e.message || 'Impossible de confirmer cette annulation.');
     } finally {
       setLoading(false);
@@ -983,7 +982,7 @@ export function SubscribePage({
             >
               {loading ? <Loader className="w-4 h-4 animate-spin mx-auto" /> : `Payer ${formatCFA(selectedPlan.price)}`}
             </button>
-            <p className="text-center text-zinc-600 text-xs mt-4">Paiement sécurisé avec SasPay</p>
+            <p className="text-center text-zinc-600 text-xs mt-4">Paiement sécurisé avec PayTech</p>
           </div>
         )}
 
@@ -995,7 +994,7 @@ export function SubscribePage({
             <h2 className="text-white text-2xl font-bold mb-3">Paiement en attente</h2>
             <p className="text-zinc-400 text-sm leading-relaxed max-w-sm mx-auto">
               Si vous avez déjà confirmé le paiement, ne recommencez pas.<br/>
-              Votre abonnement sera activé après confirmation par SASPAY.
+              Votre abonnement sera activé après confirmation par PayTech.
             </p>
 
             <div className="mt-8 bg-zinc-900 border border-zinc-700 rounded-xl px-6 py-4 inline-block">
