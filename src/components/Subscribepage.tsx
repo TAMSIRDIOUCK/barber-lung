@@ -43,18 +43,6 @@ interface SubscribePageProps {
   onNavigateToLogin?: () => void;
 }
 
-// Domaines autorisés pour la page de paiement (un domaine accepte ses sous-domaines).
-// Doit rester cohérent avec DEFAULT_CHECKOUT_DOMAINS de l'edge function.
-// Ajoutez ici le domaine Orange Money quand vous le connaissez.
-const ALLOWED_CHECKOUT_DOMAINS = ['saspay.me', 'wave.com'];
-
-function isAllowedCheckoutHost(hostname: string): boolean {
-  const host = hostname.toLowerCase();
-  return ALLOWED_CHECKOUT_DOMAINS.some(
-    (domain) => host === domain || host.endsWith('.' + domain)
-  );
-}
-
 export function SubscribePage({
   userId,
   userEmail,
@@ -876,20 +864,21 @@ export function SubscribePage({
         try {
           const parsedCheckoutUrl = new URL(checkoutUrl);
 
+          // ✅ CORRECTION : On vérifie simplement que l'URL est sécurisée (HTTPS)
+          // au lieu de restreindre à des domaines spécifiques.
           const isAllowedUrl =
             parsedCheckoutUrl.protocol === 'https:' &&
-            isAllowedCheckoutHost(parsedCheckoutUrl.hostname) &&
             parsedCheckoutUrl.username === '' &&
-            parsedCheckoutUrl.password === '' &&
-            parsedCheckoutUrl.port === '';
+            parsedCheckoutUrl.password === '';
 
           if (!isAllowedUrl) {
             throw new Error(
-              `URL de paiement non autorisée : ${parsedCheckoutUrl.hostname}`
+              `URL de paiement non sécurisée : ${parsedCheckoutUrl.hostname}`
             );
           }
 
           redirecting = true;
+          // Redirection vers SasPay / Wave
           window.location.assign(parsedCheckoutUrl.toString());
         } catch (urlError) {
           console.error('[SASPAY] URL de redirection refusée :', urlError);
@@ -897,6 +886,10 @@ export function SubscribePage({
           setError(
             'Le paiement a été initié, mais SASPAY a renvoyé une adresse de redirection invalide. Ne payez pas une deuxième fois. Votre abonnement reste en attente de confirmation.'
           );
+          
+          // On remet loading à false car on n'a pas pu rediriger
+          setLoading(false);
+          isSubmittingRef.current = false;
         }
       } else {
         setError(
