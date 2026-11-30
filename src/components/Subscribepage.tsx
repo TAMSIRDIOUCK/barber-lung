@@ -1,3 +1,4 @@
+
 import { useState, useEffect, useRef } from 'react';
 import {
   Scissors,
@@ -82,6 +83,7 @@ export function SubscribePage({
 
   // Garde toujours la dernière version de onSubscribed sans relancer le polling
   const onSubscribedRef = useRef(onSubscribed);
+
   useEffect(() => {
     onSubscribedRef.current = onSubscribed;
   }, [onSubscribed]);
@@ -268,9 +270,7 @@ export function SubscribePage({
 
       if (!dbPlan) continue;
 
-      usedPlanIds.add(dbPlan.id);
-
-      // ⚠️ Le prix affiché vient de BARBER_PLANS (front).
+      // Le prix affiché vient de BARBER_PLANS (front).
       // Le serveur facture le prix de subscription_plans (base) :
       // les deux doivent être identiques.
       result.push({
@@ -781,8 +781,6 @@ export function SubscribePage({
             ? data.error
             : JSON.stringify(data.error || data);
 
-        // Affiche la référence technique renvoyée par la fonction Edge
-        // pour retrouver facilement l'appel dans les logs Supabase.
         const requestInfo = data.request_id
           ? ` (Référence : ${data.request_id})`
           : '';
@@ -809,16 +807,25 @@ export function SubscribePage({
         try {
           const parsedCheckoutUrl = new URL(checkoutUrl);
 
-          // N'autoriser que le domaine officiel du checkout SASPAY.
-          // Refuser les domaines de démonstration, les ports et identifiants intégrés.
+          // Autoriser les domaines officiels SASPAY et Wave.
+          // Refuser les domaines inconnus, les ports et identifiants intégrés.
+          const allowedHosts = [
+            'pay.saspay.me',
+            'checkout.saspay.me',
+            'pay.wave.com',
+          ];
+
           const isAllowedUrl =
             parsedCheckoutUrl.protocol === 'https:' &&
-            parsedCheckoutUrl.origin === 'https://pay.saspay.me' &&
+            allowedHosts.includes(parsedCheckoutUrl.hostname) &&
             parsedCheckoutUrl.username === '' &&
-            parsedCheckoutUrl.password === '';
+            parsedCheckoutUrl.password === '' &&
+            parsedCheckoutUrl.port === '';
 
           if (!isAllowedUrl) {
-            throw new Error('URL de paiement SASPAY non autorisée');
+            throw new Error(
+              `URL de paiement non autorisée : ${parsedCheckoutUrl.hostname}`
+            );
           }
 
           redirecting = true;
