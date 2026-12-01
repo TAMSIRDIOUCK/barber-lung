@@ -526,6 +526,7 @@ export function BookingPage({ slug }: BookingPageProps) {
           customer_name: form.client_name,
           customer_email: '',
           description: `Réservation ${name}`,
+          slug: slug, // ✅ LIGNE AJOUTÉE ICI
           return_url: `${baseUrl}/booking/${slug}?request_id=${reqRow.id}`,
           cancel_url: `${baseUrl}/booking/${slug}`,
         }),
