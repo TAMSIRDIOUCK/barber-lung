@@ -219,6 +219,7 @@ export function BookingPage({ slug }: BookingPageProps) {
               client_phone: request.client_phone,
               barber_name: request.barber_name,
               barber_id: request.barber_id || form.barberId,
+              salon_user_id: request.salon_user_id, // ✅ Ajouté pour éviter les 400 si fallback
               status: 'confirmed',
               is_fallback: true,
             },
@@ -313,6 +314,7 @@ export function BookingPage({ slug }: BookingPageProps) {
       ticket_number: ticketNumber,
       salon_name: settings?.salon_name,
       salon_slug: settings?.slug,
+      salon_user_id: settings?.user_id || booking.salon_user_id, // ✅ Assure la présence du salon_user_id
       barber_id: booking.barber_id || form.barberId,
       barber_name: booking.barber_name || form.barberName,
     };
@@ -321,11 +323,13 @@ export function BookingPage({ slug }: BookingPageProps) {
     await saveToHistory(enrichedBooking, qrData);
 
     // ✅ Le SMS est envoyé par le webhook PayTech (source de vérité).
-    // On ne le relance ici QUE pour les fallbacks (cas où le webhook a échoué).
-    if (booking.is_fallback) {
+    // On ne le relance ici QUE pour les fallbacks ET si on a le salon_user_id.
+    if (booking.is_fallback && enrichedBooking.salon_user_id) {
       supabase.functions.invoke('send-booking-confirmation', {
         body: { record: enrichedBooking },
       }).catch((err) => console.error('Erreur envoi SMS fallback:', err));
+    } else {
+      console.log('SMS ignoré côté client : géré par le webhook PayTech.');
     }
 
     setStep('success');
@@ -372,6 +376,7 @@ export function BookingPage({ slug }: BookingPageProps) {
           client_phone: form.client_phone,
           barber_id: form.barberId,
           barber_name: form.barberName,
+          salon_user_id: settings?.user_id, // ✅ Ajouté ici aussi
           is_fallback: true,
         };
         await showSuccessFor(fallbackBooking);
@@ -388,7 +393,7 @@ export function BookingPage({ slug }: BookingPageProps) {
         pollIntervalRef.current = null;
       }
     };
-  }, [step, requestId, checkBookingStatus, showSuccessFor, form]);
+  }, [step, requestId, checkBookingStatus, showSuccessFor, form, settings]);
 
   const todayISO = new Date().toISOString().split('T')[0];
   const maxDateISO = (() => {
