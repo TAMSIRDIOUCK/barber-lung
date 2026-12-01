@@ -111,12 +111,13 @@ const PAYOUT_STATUS_COLORS: Record<PayoutStatus, string> = {
   failed: 'bg-red-500/15 text-red-400 border-red-500/30',
 };
 
+// ✅ Modes de retrait adaptés pour PayTech
 const PAYOUT_MODES: { value: string; label: string }[] = [
-  { value: 'orange-money-senegal', label: 'Orange Money' },
-  { value: 'wave-senegal', label: 'Wave' },
-  { value: 'free-money-senegal', label: 'Free Money' },
-  { value: 'expresso-senegal', label: 'Expresso E-Money' },
-  { value: 'djamo-sn', label: 'Djamo' },
+  { value: 'wave', label: 'Wave' },
+  { value: 'orange_money', label: 'Orange Money' },
+  { value: 'free_money', label: 'Free Money' },
+  { value: 'expresso', label: 'Expresso E-Money' },
+  { value: 'wizall', label: 'Wizall' },
 ];
 
 const MIN_PAYOUT_AMOUNT = 500;
@@ -314,7 +315,6 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
     };
   }, []);
 
-  // 🔥 Validation + sync booking_history
   const validateAndCompleteBooking = async (qrCodeValue: string) => {
     if (!qrCodeValue || processing) return;
 
@@ -385,7 +385,6 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
 
       const now = new Date().toISOString();
 
-      // 🔥 1. Mettre à jour bookings avec status 'completed'
       const { error: updateError } = await supabase
         .from('bookings')
         .update({
@@ -402,7 +401,6 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
         return;
       }
 
-      // 🔥 2. Synchroniser booking_history pour que le client voie "Terminé"
       try {
         const { error: histError } = await supabase
           .from('booking_history')
@@ -421,7 +419,6 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
         console.warn('⚠️ Exception sync booking_history:', err);
       }
 
-      // 🔥 3. Mise à jour locale
       setBookings(prev => prev.map(b =>
         b.id === booking!.id
           ? { ...b, qr_code_scanned: true, scanned_at: now, status: 'completed' }
@@ -664,8 +661,8 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
       setWithdrawError(`Solde insuffisant. Disponible: ${availableBalance.toLocaleString()} CFA`);
       return;
     }
-    if (!/^\d{6,12}$/.test(account)) {
-      setWithdrawError('Numéro de compte invalide (sans indicatif pays)');
+    if (!/^\d{9}$/.test(account)) {
+      setWithdrawError('Numéro de téléphone invalide (9 chiffres sans indicatif)');
       return;
     }
 
@@ -678,8 +675,13 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
         return;
       }
 
-      const { data, error } = await supabase.functions.invoke('request-payout', {
-        body: { amount, payout_mode: withdrawMode, payout_account: account },
+      // ✅ Appel à la nouvelle Edge Function PayTech pour les retraits
+      const { data, error } = await supabase.functions.invoke('initiate-paytech-payout', {
+        body: {
+          amount,
+          payout_mode: withdrawMode,
+          payout_account: account,
+        },
       });
 
       if (error) {
@@ -712,9 +714,9 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
       }
 
       if (data?.status === 'success') {
-        setWithdrawSuccess(`✅ ${amount.toLocaleString()} CFA envoyés avec succès !`);
+        setWithdrawSuccess(`✅ ${amount.toLocaleString()} CFA envoyés avec succès via PayTech !`);
       } else {
-        setWithdrawSuccess(`⏳ Retrait en cours de traitement, ça peut prendre jusqu'à 24h.`);
+        setWithdrawSuccess(`⏳ Retrait en cours de traitement via PayTech.`);
       }
 
       await loadAll();
@@ -1305,7 +1307,6 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
                         </span>
                       </div>
 
-                      {/* 🔥 Coiffeur bien affiché */}
                       <div className="flex items-center gap-2 text-sm text-zinc-400">
                         <span className="text-zinc-600 shrink-0">💈</span>
                         <span className="truncate">
