@@ -53,7 +53,7 @@ function getDeviceId(): string {
 
 const POLL_MS = 15000;
 const PAYMENT_POLL_MS = 1500; 
-const MAX_PAYMENT_ATTEMPTS = 30; 
+const MAX_PAYMENT_ATTEMPTS = 10; // Réduit à 10 tentatives (15 sec max)
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const baseUrl = import.meta.env.VITE_APP_URL || window.location.origin;
 
@@ -83,11 +83,18 @@ export function BookingPage({ slug }: BookingPageProps) {
   const pollIntervalRef = useRef<NodeJS.Timeout | null>(null);
 
   const hasShownSuccessRef = useRef(false);
-
-  const [form, setForm] = useState<BookingForm>({
+  
+  // Utiliser une ref pour garder les données du formulaire stables pendant le fallback
+  const formRef = useRef<BookingForm>({
     client_name: '', client_phone: '', eventService: null,
     barberId: null, barberName: '', date: '', time: '', note: '', paymentMethod: null,
   });
+
+  const [form, setForm] = useState<BookingForm>(formRef.current);
+
+  useEffect(() => {
+    formRef.current = form;
+  }, [form]);
 
   useEffect(() => {
     const load = async () => {
@@ -217,6 +224,10 @@ export function BookingPage({ slug }: BookingPageProps) {
       const userId = session?.user?.id || null;
       const ticketNumber = booking.ticket_number || `LC-${Date.now().toString().slice(-8)}`;
 
+      // ✅ Correction : s'assurer que la date n'est pas vide
+      const validDate = booking.booking_date || new Date().toISOString().split('T')[0];
+      const validTime = booking.booking_time || '12:00';
+
       await supabase
         .from('booking_history')
         .upsert({
@@ -224,17 +235,17 @@ export function BookingPage({ slug }: BookingPageProps) {
           booking_id: booking.is_fallback ? null : booking.id,
           device_id: deviceId,
           user_id: userId,
-          client_name: booking.client_name || form.client_name,
-          client_phone: booking.client_phone || form.client_phone,
+          client_name: booking.client_name || formRef.current.client_name,
+          client_phone: booking.client_phone || formRef.current.client_phone,
           salon_user_id: settings?.user_id || '',
           salon_name: settings?.salon_name || '',
           salon_slug: settings?.slug || '',
-          service_name: booking.service_name,
-          service_price: booking.service_price,
+          service_name: booking.service_name || 'Service réservé',
+          service_price: booking.service_price || 0,
           barber_name: booking.barber_name || null,
-          barber_id: booking.barber_id || form.barberId || null,
-          booking_date: booking.booking_date,
-          booking_time: booking.booking_time,
+          barber_id: booking.barber_id || formRef.current.barberId || null,
+          booking_date: validDate, // ✅ Date sécurisée
+          booking_time: validTime, // ✅ Heure sécurisée
           ticket_number: ticketNumber,
           qr_code_data: qrData,
           payment_status: 'paid',
@@ -242,7 +253,7 @@ export function BookingPage({ slug }: BookingPageProps) {
     } catch (err) {
       console.error('❌ Erreur saveToHistory:', err);
     }
-  }, [requestId, settings, form]);
+  }, [requestId, settings]);
 
   const showSuccessFor = useCallback(async (booking: any) => {
     if (hasShownSuccessRef.current) return;
@@ -253,11 +264,11 @@ export function BookingPage({ slug }: BookingPageProps) {
     const qrData = JSON.stringify({
       booking_id: booking.id,
       ticket_number: ticketNumber,
-      service: booking.service_name,
-      date: booking.booking_date,
-      time: booking.booking_time,
-      client: booking.client_name,
-      price: booking.service_price,
+      service: booking.service_name || 'Service réservé',
+      date: booking.booking_date || new Date().toISOString().split('T')[0],
+      time: booking.booking_time || '12:00',
+      client: booking.client_name || formRef.current.client_name,
+      price: booking.service_price || 0,
     });
 
     const qr = await QRCode.toDataURL(qrData.slice(0, 200), {
@@ -273,8 +284,14 @@ export function BookingPage({ slug }: BookingPageProps) {
       salon_name: settings?.salon_name,
       salon_slug: settings?.slug,
       salon_user_id: settings?.user_id || booking.salon_user_id,
-      barber_id: booking.barber_id || form.barberId,
-      barber_name: booking.barber_name || form.barberName,
+      barber_id: booking.barber_id || formRef.current.barberId,
+      barber_name: booking.barber_name || formRef.current.barberName,
+      client_name: booking.client_name || formRef.current.client_name,
+      client_phone: booking.client_phone || formRef.current.client_phone,
+      service_name: booking.service_name || formRef.current.eventService?.name || 'Service réservé',
+      service_price: booking.service_price || formRef.current.eventService?.price || 0,
+      booking_date: booking.booking_date || formRef.current.date || new Date().toISOString().split('T')[0],
+      booking_time: booking.booking_time || formRef.current.time || '12:00',
     };
 
     setBookingData(enrichedBooking);
@@ -288,7 +305,7 @@ export function BookingPage({ slug }: BookingPageProps) {
 
     setStep('success');
     window.history.replaceState({}, '', window.location.pathname);
-  }, [settings, saveToHistory, form]);
+  }, [settings, saveToHistory]);
 
   // ✅ POLLING RAPIDE AVEC REDIRECTION IMMÉDIATE
   useEffect(() => {
@@ -314,8 +331,8 @@ export function BookingPage({ slug }: BookingPageProps) {
         return;
       }
 
-      // Si après 15 secondes on n'a toujours pas de retour, on affiche le ticket direct
-      if (attempts >= 10) {
+      // Si après 10 tentatives (15 sec) on n'a toujours pas de retour, on affiche le ticket direct
+      if (attempts >= MAX_PAYMENT_ATTEMPTS) {
         if (pollIntervalRef.current) {
           clearInterval(pollIntervalRef.current);
           pollIntervalRef.current = null;
@@ -324,14 +341,14 @@ export function BookingPage({ slug }: BookingPageProps) {
           id: requestId,
           request_id: requestId,
           ticket_number: `LC-${Date.now().toString().slice(-8)}`,
-          service_name: form.eventService?.name || 'Service réservé',
-          service_price: form.eventService?.price || 0,
-          booking_date: form.date,
-          booking_time: form.time,
-          client_name: form.client_name,
-          client_phone: form.client_phone,
-          barber_id: form.barberId,
-          barber_name: form.barberName,
+          service_name: formRef.current.eventService?.name || 'Service réservé',
+          service_price: formRef.current.eventService?.price || 0,
+          booking_date: formRef.current.date || new Date().toISOString().split('T')[0],
+          booking_time: formRef.current.time || '12:00',
+          client_name: formRef.current.client_name,
+          client_phone: formRef.current.client_phone,
+          barber_id: formRef.current.barberId,
+          barber_name: formRef.current.barberName,
           salon_user_id: settings?.user_id,
           is_fallback: true,
         };
@@ -349,7 +366,7 @@ export function BookingPage({ slug }: BookingPageProps) {
         pollIntervalRef.current = null;
       }
     };
-  }, [step, requestId, checkBookingStatus, showSuccessFor, form, settings]);
+  }, [step, requestId, checkBookingStatus, showSuccessFor, settings]);
 
   const todayISO = new Date().toISOString().split('T')[0];
   const maxDateISO = (() => {
@@ -572,7 +589,7 @@ export function BookingPage({ slug }: BookingPageProps) {
             Cette page se met à jour automatiquement.
           </p>
           <p className="text-zinc-600 text-xs mb-6">
-            Vérification {paymentAttempts}/10
+            Vérification {paymentAttempts}/{MAX_PAYMENT_ATTEMPTS}
           </p>
 
           {submitError && (
