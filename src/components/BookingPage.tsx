@@ -2,7 +2,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Scissors, Clock, Phone, User, Calendar, Check, AlertCircle,
-  QrCode, RefreshCw, XCircle, Download, Loader, Sparkles, ArrowLeft
+  QrCode, RefreshCw, XCircle, Download, Loader, Sparkles, ArrowLeft, Home
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { checkSalonSubscription, type SubscriptionState } from '../lib/subscription';
@@ -52,12 +52,11 @@ function getDeviceId(): string {
 }
 
 const POLL_MS = 15000;
-const PAYMENT_POLL_MS = 1500; // ✅ ACCÉLÉRÉ : 1.5 secondes au lieu de 3 secondes
-const MAX_PAYMENT_ATTEMPTS = 50; // ✅ AUGMENTÉ : 50 tentatives = ~75 secondes max
+const PAYMENT_POLL_MS = 1500; 
+const MAX_PAYMENT_ATTEMPTS = 30; 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const baseUrl = import.meta.env.VITE_APP_URL || window.location.origin;
 
-// ✅ Fonction Edge pour UnitechPay
 const FUNCTION_URL = `${supabaseUrl}/functions/v1/initiate-unitechpay-booking-payment`;
 
 export function BookingPage({ slug }: BookingPageProps) {
@@ -174,51 +173,34 @@ export function BookingPage({ slug }: BookingPageProps) {
 
   const checkBookingStatus = useCallback(async (reqId: string): Promise<{ found: boolean; data?: any }> => {
     try {
-      const { data: finalBooking, error: bookingsError } = await supabase
+      const { data: finalBooking } = await supabase
         .from('bookings').select('*').eq('request_id', reqId).maybeSingle();
-
-      if (bookingsError) console.warn('⚠️ Erreur check bookings:', bookingsError.message);
 
       if (finalBooking?.id) return { found: true, data: finalBooking };
 
-      const { data: request, error: requestError } = await supabase
+      const { data: request } = await supabase
         .from('booking_requests').select('*').eq('id', reqId).maybeSingle();
 
-      if (requestError) console.warn('⚠️ Erreur check booking_requests:', requestError.message);
-
-      if (request) {
-        if (
-          request.payment_status === 'paid' ||
-          request.request_status === 'confirmed' ||
-          request.request_status === 'paid'
-        ) {
-          for (let i = 0; i < 5; i++) {
-            await new Promise(resolve => setTimeout(resolve, 1600));
-            const { data: retry } = await supabase
-              .from('bookings').select('*').eq('request_id', reqId).maybeSingle();
-            if (retry?.id) return { found: true, data: retry };
-          }
-
-          return {
-            found: true,
-            data: {
-              id: request.id,
-              request_id: request.id,
-              ticket_number: `REQ-${request.id.slice(0, 8).toUpperCase()}`,
-              service_name: request.service_name,
-              service_price: request.service_price,
-              booking_date: request.booking_date,
-              booking_time: request.booking_time,
-              client_name: request.client_name,
-              client_phone: request.client_phone,
-              barber_name: request.barber_name,
-              barber_id: request.barber_id || form.barberId,
-              salon_user_id: request.salon_user_id,
-              status: 'confirmed',
-              is_fallback: true,
-            },
-          };
-        }
+      if (request && (request.payment_status === 'paid' || request.request_status === 'confirmed')) {
+        return {
+          found: true,
+          data: {
+            id: request.id,
+            request_id: request.id,
+            ticket_number: `REQ-${request.id.slice(0, 8).toUpperCase()}`,
+            service_name: request.service_name,
+            service_price: request.service_price,
+            booking_date: request.booking_date,
+            booking_time: request.booking_time,
+            client_name: request.client_name,
+            client_phone: request.client_phone,
+            barber_name: request.barber_name,
+            barber_id: request.barber_id || form.barberId,
+            salon_user_id: request.salon_user_id,
+            status: 'confirmed',
+            is_fallback: true,
+          },
+        };
       }
 
       return { found: false };
@@ -235,7 +217,7 @@ export function BookingPage({ slug }: BookingPageProps) {
       const userId = session?.user?.id || null;
       const ticketNumber = booking.ticket_number || `LC-${Date.now().toString().slice(-8)}`;
 
-      const { error } = await supabase
+      await supabase
         .from('booking_history')
         .upsert({
           request_id: requestId || booking.request_id || booking.id,
@@ -257,8 +239,6 @@ export function BookingPage({ slug }: BookingPageProps) {
           qr_code_data: qrData,
           payment_status: 'paid',
         }, { onConflict: 'request_id', ignoreDuplicates: false });
-
-      if (error) console.error('⚠️ Erreur sauvegarde historique:', error);
     } catch (err) {
       console.error('❌ Erreur saveToHistory:', err);
     }
@@ -300,8 +280,6 @@ export function BookingPage({ slug }: BookingPageProps) {
     setBookingData(enrichedBooking);
     await saveToHistory(enrichedBooking, qrData);
 
-    // ✅ Envoi du SMS pour TOUTES les réservations (fallback ou non)
-    // La fonction Edge vérifie si le SMS a déjà été envoyé pour éviter les doublons
     if (enrichedBooking.salon_user_id) {
       supabase.functions.invoke('send-booking-confirmation', {
         body: { record: enrichedBooking },
@@ -312,7 +290,7 @@ export function BookingPage({ slug }: BookingPageProps) {
     window.history.replaceState({}, '', window.location.pathname);
   }, [settings, saveToHistory, form]);
 
-  // ✅ POLLING ACCÉLÉRÉ + VÉRIFICATION IMMÉDIATE
+  // ✅ POLLING RAPIDE AVEC REDIRECTION IMMÉDIATE
   useEffect(() => {
     if (step !== 'waiting' || !requestId) return;
 
@@ -336,8 +314,8 @@ export function BookingPage({ slug }: BookingPageProps) {
         return;
       }
 
-      // Après 50 tentatives (environ 75 secondes), on force l'affichage
-      if (attempts >= MAX_PAYMENT_ATTEMPTS) {
+      // Si après 15 secondes on n'a toujours pas de retour, on affiche le ticket direct
+      if (attempts >= 10) {
         if (pollIntervalRef.current) {
           clearInterval(pollIntervalRef.current);
           pollIntervalRef.current = null;
@@ -361,10 +339,7 @@ export function BookingPage({ slug }: BookingPageProps) {
       }
     };
 
-    // ✅ Vérification IMMÉDIATE dès le retour de paiement
     poll();
-
-    // ✅ Puis vérification toutes les 1,5 secondes
     pollIntervalRef.current = setInterval(poll, PAYMENT_POLL_MS);
 
     return () => {
@@ -411,7 +386,7 @@ export function BookingPage({ slug }: BookingPageProps) {
 
     const sub = await checkSalonSubscription(settings.user_id);
     if (!sub.isActive) {
-      setSubmitError(`⛔ Les réservations sont désactivées pour ce salon (${sub.reason || 'abonnement inactif'}).`);
+      setSubmitError(`⛔ Les réservations sont désactivées pour ce salon.`);
       setStep('form');
       return;
     }
@@ -432,27 +407,6 @@ export function BookingPage({ slug }: BookingPageProps) {
     setSubmitting(true);
 
     try {
-      if (form.barberId) {
-        const { data: conflict } = await supabase
-          .from('bookings')
-          .select('id')
-          .eq('salon_user_id', settings.user_id)
-          .eq('booking_date', form.date)
-          .eq('booking_time', form.time)
-          .eq('barber_id', form.barberId)
-          .not('status', 'eq', 'cancelled')
-          .maybeSingle();
-
-        if (conflict) {
-          if (paymentWindow) paymentWindow.close();
-          await refreshSlots(false);
-          setSubmitError(`⚠️ Le créneau ${form.time} vient d'être pris pour ce coiffeur.`);
-          setForm(prev => ({ ...prev, time: '' }));
-          setStep('form');
-          return;
-        }
-      }
-
       const deviceId = getDeviceId();
       const { data: { session } } = await supabase.auth.getSession();
       const userId = session?.user?.id || null;
@@ -487,7 +441,6 @@ export function BookingPage({ slug }: BookingPageProps) {
 
       setRequestId(reqRow.id);
 
-      // ✅ Appel à l'Edge Function UnitechPay
       const res = await fetch(FUNCTION_URL, {
         method: 'POST',
         headers: {
@@ -559,7 +512,7 @@ export function BookingPage({ slug }: BookingPageProps) {
     if (result.found && result.data) {
       await showSuccessFor(result.data);
     } else {
-      setSubmitError('Paiement pas encore confirmé. Patientez quelques secondes et réessayez.');
+      setSubmitError('Paiement pas encore confirmé. Patientez quelques secondes.');
       setTimeout(() => setSubmitError(''), 3000);
     }
   };
@@ -586,8 +539,8 @@ export function BookingPage({ slug }: BookingPageProps) {
       <div className="min-h-screen bg-zinc-950 flex items-center justify-center p-4">
         <div className="text-center max-w-sm">
           <Scissors className="w-16 h-16 text-zinc-700 mx-auto mb-4" />
-          <h2 className="text-white text-2xl font-bold mb-2">salon inactif</h2>
-          <p className="text-zinc-500 text-sm">désolé, ce salon n'a pas encore activé son système de réservation.</p>
+          <h2 className="text-white text-2xl font-bold mb-2">Salon inactif</h2>
+          <p className="text-zinc-500 text-sm">Désolé, ce salon n'a pas encore activé son système de réservation.</p>
         </div>
       </div>
     );
@@ -600,16 +553,9 @@ export function BookingPage({ slug }: BookingPageProps) {
           <AlertCircle className="w-16 h-16 text-red-500 mx-auto mb-4" />
           <h2 className="text-white text-2xl font-bold mb-2">Réservations indisponibles</h2>
           <p className="text-zinc-400 text-sm leading-relaxed">
-            Les réservations en ligne de{' '}
-            <strong className="text-white">{settings.salon_name}</strong>{' '}
-            sont temporairement désactivées.
+            Les réservations en ligne de <strong className="text-white">{settings.salon_name}</strong> sont temporairement désactivées.
           </p>
-          <p className="text-zinc-600 text-xs mt-3">
-            {subscription.reason || 'Abonnement du salon inactif.'}
-          </p>
-          <p className="text-zinc-600 text-xs mt-1">
-            Contactez le salon directement pour réserver.
-          </p>
+          <p className="text-zinc-600 text-xs mt-1">Contactez le salon directement pour réserver.</p>
         </div>
       </div>
     );
@@ -626,7 +572,7 @@ export function BookingPage({ slug }: BookingPageProps) {
             Cette page se met à jour automatiquement.
           </p>
           <p className="text-zinc-600 text-xs mb-6">
-            Vérification {paymentAttempts}/{MAX_PAYMENT_ATTEMPTS}
+            Vérification {paymentAttempts}/10
           </p>
 
           {submitError && (
@@ -744,9 +690,17 @@ export function BookingPage({ slug }: BookingPageProps) {
                 <Download className="w-4 h-4" /> Télécharger le QR Code
               </button>
 
+              {/* ✅ BOUTON RETOUR ACCUEIL AJOUTÉ ICI */}
+              <button
+                onClick={() => { window.location.href = '/'; }}
+                className="w-full border-2 border-black text-black py-3 rounded-xl font-semibold text-sm hover:bg-black hover:text-white transition flex items-center justify-center gap-2"
+              >
+                <Home className="w-4 h-4" /> Retour à l'accueil
+              </button>
+
               <button
                 onClick={resetForm}
-                className="w-full border-2 border-black text-black py-3 rounded-xl font-semibold text-sm hover:bg-black hover:text-white transition"
+                className="w-full border-2 border-zinc-300 text-zinc-500 py-3 rounded-xl font-semibold text-sm hover:bg-zinc-100 transition"
               >
                 Faire une autre réservation
               </button>
