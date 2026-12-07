@@ -111,7 +111,6 @@ const PAYOUT_STATUS_COLORS: Record<PayoutStatus, string> = {
   failed: 'bg-red-500/15 text-red-400 border-red-500/30',
 };
 
-// ✅ Modes de retrait adaptés pour UnitechPay
 const PAYOUT_MODES: { value: string; label: string }[] = [
   { value: 'wave', label: 'Wave' },
   { value: 'orange_money', label: 'Orange Money' },
@@ -673,7 +672,6 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
         return;
       }
 
-      // ✅ Appel à la nouvelle Edge Function UnitechPay pour les retraits
       const { data, error } = await supabase.functions.invoke('initiate-unitechpay-payout', {
         body: {
           amount,

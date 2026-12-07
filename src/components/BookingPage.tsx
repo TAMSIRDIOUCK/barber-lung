@@ -53,7 +53,7 @@ function getDeviceId(): string {
 
 const POLL_MS = 15000;
 const PAYMENT_POLL_MS = 1500; 
-const MAX_PAYMENT_ATTEMPTS = 10; // Réduit à 10 tentatives (15 sec max)
+const MAX_PAYMENT_ATTEMPTS = 30; // 30 tentatives = 45 secondes max
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const baseUrl = import.meta.env.VITE_APP_URL || window.location.origin;
 
@@ -84,7 +84,6 @@ export function BookingPage({ slug }: BookingPageProps) {
 
   const hasShownSuccessRef = useRef(false);
   
-  // Utiliser une ref pour garder les données du formulaire stables pendant le fallback
   const formRef = useRef<BookingForm>({
     client_name: '', client_phone: '', eventService: null,
     barberId: null, barberName: '', date: '', time: '', note: '', paymentMethod: null,
@@ -180,13 +179,22 @@ export function BookingPage({ slug }: BookingPageProps) {
 
   const checkBookingStatus = useCallback(async (reqId: string): Promise<{ found: boolean; data?: any }> => {
     try {
-      const { data: finalBooking } = await supabase
+      // 1. Chercher par request_id (le plus fiable)
+      const { data: finalBooking, error: err1 } = await supabase
         .from('bookings').select('*').eq('request_id', reqId).maybeSingle();
 
-      if (finalBooking?.id) return { found: true, data: finalBooking };
+      if (finalBooking?.id) {
+        console.log('✅ Réservation trouvée via request_id:', finalBooking.ticket_number);
+        return { found: true, data: finalBooking };
+      }
 
-      const { data: request } = await supabase
+      if (err1) console.warn('⚠️ Erreur check bookings par request_id:', err1.message);
+
+      // 2. Si pas trouvé, chercher par l'ID de la demande (fallback)
+      const { data: request, error: err2 } = await supabase
         .from('booking_requests').select('*').eq('id', reqId).maybeSingle();
+
+      if (err2) console.warn('⚠️ Erreur check booking_requests:', err2.message);
 
       if (request && (request.payment_status === 'paid' || request.request_status === 'confirmed')) {
         return {
@@ -224,18 +232,14 @@ export function BookingPage({ slug }: BookingPageProps) {
       const userId = session?.user?.id || null;
       const ticketNumber = booking.ticket_number || `LC-${Date.now().toString().slice(-8)}`;
 
-      // ✅ SÉCURITÉ 1 : Récupérer l'UUID de la demande
       let validRequestId = requestId || booking.request_id || booking.id;
-      
-      // Si l'UUID est invalide (pas au bon format), on le remplace par l'ID de la demande
       if (!validRequestId || validRequestId.length !== 36) {
         validRequestId = requestId;
       }
 
-      // ✅ SÉCURITÉ 2 : Vérifier que le salon_user_id est bien un UUID
       let validSalonId = settings?.user_id || booking.salon_user_id;
       if (!validSalonId || validSalonId.length !== 36) {
-        validSalonId = '00000000-0000-0000-0000-000000000000'; // UUID de secours
+        validSalonId = '00000000-0000-0000-0000-000000000000';
       }
 
       const validDate = booking.booking_date || new Date().toISOString().split('T')[0];
@@ -244,19 +248,19 @@ export function BookingPage({ slug }: BookingPageProps) {
       const { error } = await supabase
         .from('booking_history')
         .upsert({
-          request_id: validRequestId, // Utilisation de l'UUID vérifié
+          request_id: validRequestId,
           booking_id: booking.is_fallback ? null : (booking.id?.length === 36 ? booking.id : null),
           device_id: deviceId,
           user_id: userId,
           client_name: booking.client_name || formRef.current.client_name || 'Client',
           client_phone: booking.client_phone || formRef.current.client_phone || '000000000',
-          salon_user_id: validSalonId, // Utilisation de l'UUID vérifié
+          salon_user_id: validSalonId,
           salon_name: settings?.salon_name || 'Mon Salon',
           salon_slug: settings?.slug || 'salon',
           service_name: booking.service_name || formRef.current.eventService?.name || 'Service',
           service_price: booking.service_price || formRef.current.eventService?.price || 0,
           barber_name: booking.barber_name || null,
-          barber_id: null, // On le laisse null pour éviter les erreurs d'UUID
+          barber_id: null,
           booking_date: validDate,
           booking_time: validTime,
           ticket_number: ticketNumber,
@@ -326,7 +330,6 @@ export function BookingPage({ slug }: BookingPageProps) {
     window.history.replaceState({}, '', window.location.pathname);
   }, [settings, saveToHistory]);
 
-  // ✅ POLLING RAPIDE AVEC REDIRECTION IMMÉDIATE
   useEffect(() => {
     if (step !== 'waiting' || !requestId) return;
 
@@ -350,7 +353,6 @@ export function BookingPage({ slug }: BookingPageProps) {
         return;
       }
 
-      // Si après 10 tentatives (15 sec) on n'a toujours pas de retour, on affiche le ticket direct
       if (attempts >= MAX_PAYMENT_ATTEMPTS) {
         if (pollIntervalRef.current) {
           clearInterval(pollIntervalRef.current);
@@ -726,7 +728,6 @@ export function BookingPage({ slug }: BookingPageProps) {
                 <Download className="w-4 h-4" /> Télécharger le QR Code
               </button>
 
-              {/* ✅ BOUTON RETOUR ACCUEIL AJOUTÉ ICI */}
               <button
                 onClick={() => { window.location.href = '/'; }}
                 className="w-full border-2 border-black text-black py-3 rounded-xl font-semibold text-sm hover:bg-black hover:text-white transition flex items-center justify-center gap-2"
