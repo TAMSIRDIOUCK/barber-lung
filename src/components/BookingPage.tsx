@@ -53,7 +53,7 @@ function getDeviceId(): string {
 
 const POLL_MS = 15000;
 const PAYMENT_POLL_MS = 1500; 
-const MAX_PAYMENT_ATTEMPTS = 30; // 30 tentatives = 45 secondes max
+const MAX_PAYMENT_ATTEMPTS = 20; // ✅ Réduit à 20 tentatives (30 secondes max)
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const baseUrl = import.meta.env.VITE_APP_URL || window.location.origin;
 
@@ -543,18 +543,6 @@ export function BookingPage({ slug }: BookingPageProps) {
     hasShownSuccessRef.current = false;
   };
 
-  const forceCheckNow = async () => {
-    if (!requestId) return;
-    setSubmitError('');
-    const result = await checkBookingStatus(requestId);
-    if (result.found && result.data) {
-      await showSuccessFor(result.data);
-    } else {
-      setSubmitError('Paiement pas encore confirmé. Patientez quelques secondes.');
-      setTimeout(() => setSubmitError(''), 3000);
-    }
-  };
-
   const allSlots = [...new Set([...availableSlots, ...bookedSlots])].sort();
   const noSlots = !!(form.date && form.barberId && availableSlots.length === 0 && !loadingSlots);
   const isDisabled = submitting || (form.date && noSlots) || (!form.barberId && barbers.length > 0) || !form.time;
@@ -619,22 +607,12 @@ export function BookingPage({ slug }: BookingPageProps) {
             </div>
           )}
 
-          <button
-            onClick={forceCheckNow}
-            className="w-full bg-white text-black font-bold py-3 rounded-xl text-sm hover:bg-zinc-200 transition mb-3"
-          >
-            J'ai payé, vérifier maintenant
-          </button>
+          {/* ❌ Bouton "J'ai payé" SUPPRIMÉ */}
+          {/* ❌ Bouton "Annuler et recommencer" SUPPRIMÉ */}
 
-          <button
-            onClick={() => {
-              resetForm();
-              window.history.replaceState({}, '', window.location.pathname);
-            }}
-            className="text-zinc-500 hover:text-white text-xs transition"
-          >
-            Annuler et recommencer
-          </button>
+          <p className="text-zinc-500 text-xs mt-4">
+            Le ticket s'affichera automatiquement dès que le paiement sera confirmé.
+          </p>
         </div>
       </div>
     );
