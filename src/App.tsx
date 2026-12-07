@@ -13,6 +13,7 @@ import AdminPanel from './components/AdminPanel';
 import { PromoBanner } from './components/PromoBanner';
 import { BookingSettingsPage } from './components/BookingSettingsPage';
 import { BookingPage } from './components/BookingPage';
+import { TicketPage } from './components/TicketPage';
 import { ReferralProgram } from './components/ReferralProgram';
 import RequirePhoneNumber from './components/Requirephonenumber';
 import { SubscribePage } from './components/Subscribepage';
@@ -55,7 +56,17 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
 
   const [showPublicHome, setShowPublicHome] = useState(true);
   const [bookingSlug, setBookingSlug] = useState<string | null>(null);
+  const [ticketNumber, setTicketNumber] = useState<string | null>(null);
   const [showChangePassword, setShowChangePassword] = useState(false);
+
+  // ✅ Détection de la route /ticket/... pour afficher la TicketPage
+  useEffect(() => {
+    const path = window.location.pathname;
+    const match = path.match(/^\/ticket\/(.+)$/);
+    if (match) {
+      setTicketNumber(match[1]);
+    }
+  }, []);
 
   // Rafraichissement toutes les minutes
   const [, setTick] = useState(0);
@@ -148,9 +159,7 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
       const subscriptionId = params.get('subscription_id');
 
       if (path === '/auth/callback' || isSuccess || subscriptionId || isUnitechpayReturn) {
-        // On nettoie l'URL
         window.history.replaceState({}, document.title, '/');
-        // On force le rechargement de l'application (qui rechargera l'abonnement via Clientapp)
         window.location.reload(); 
       } else if (isCancelled || params.get('paiement') === 'annule') {
         window.history.replaceState({}, document.title, '/');
@@ -392,6 +401,11 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
       })
     : 'N/A';
 
+  // ✅ Si on est sur /ticket/..., on affiche la TicketPage (avant tout le reste)
+  if (ticketNumber) {
+    return <TicketPage ticketNumber={ticketNumber} />;
+  }
+
   if (currentPage === 'booking' && bookingSlug) {
     return (
       <div className="min-h-screen bg-zinc-950">
@@ -477,7 +491,6 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
       )}
 
       <div className="min-h-[100dvh] bg-zinc-950 overflow-x-hidden">
-        {/* ✅ HEADER RESTAURÉ */}
         <header className="bg-black border-b border-zinc-800 sticky top-0 z-40">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
             <div className="flex items-center justify-between h-16">
