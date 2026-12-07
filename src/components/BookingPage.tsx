@@ -52,12 +52,12 @@ function getDeviceId(): string {
 }
 
 const POLL_MS = 15000;
-const PAYMENT_POLL_MS = 3000;
-const MAX_PAYMENT_ATTEMPTS = 30;
+const PAYMENT_POLL_MS = 1500; // ✅ ACCÉLÉRÉ : 1.5 secondes au lieu de 3 secondes
+const MAX_PAYMENT_ATTEMPTS = 50; // ✅ AUGMENTÉ : 50 tentatives = ~75 secondes max
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const baseUrl = import.meta.env.VITE_APP_URL || window.location.origin;
 
-// ✅ Nouvelle fonction Edge pour UnitechPay
+// ✅ Fonction Edge pour UnitechPay
 const FUNCTION_URL = `${supabaseUrl}/functions/v1/initiate-unitechpay-booking-payment`;
 
 export function BookingPage({ slug }: BookingPageProps) {
@@ -300,18 +300,19 @@ export function BookingPage({ slug }: BookingPageProps) {
     setBookingData(enrichedBooking);
     await saveToHistory(enrichedBooking, qrData);
 
-    if (booking.is_fallback && enrichedBooking.salon_user_id) {
+    // ✅ Envoi du SMS pour TOUTES les réservations (fallback ou non)
+    // La fonction Edge vérifie si le SMS a déjà été envoyé pour éviter les doublons
+    if (enrichedBooking.salon_user_id) {
       supabase.functions.invoke('send-booking-confirmation', {
         body: { record: enrichedBooking },
-      }).catch((err) => console.error('Erreur envoi SMS fallback:', err));
-    } else {
-      console.log('SMS ignoré côté client : géré par le webhook UnitechPay.');
+      }).catch((err) => console.error('Erreur envoi SMS:', err));
     }
 
     setStep('success');
     window.history.replaceState({}, '', window.location.pathname);
   }, [settings, saveToHistory, form]);
 
+  // ✅ POLLING ACCÉLÉRÉ + VÉRIFICATION IMMÉDIATE
   useEffect(() => {
     if (step !== 'waiting' || !requestId) return;
 
@@ -319,8 +320,8 @@ export function BookingPage({ slug }: BookingPageProps) {
     let isCancelled = false;
 
     const poll = async () => {
-      if (isCancelled) return;
-      if (hasShownSuccessRef.current) return;
+      if (isCancelled || hasShownSuccessRef.current) return;
+      
       attempts++;
       setPaymentAttempts(attempts);
 
@@ -335,6 +336,7 @@ export function BookingPage({ slug }: BookingPageProps) {
         return;
       }
 
+      // Après 50 tentatives (environ 75 secondes), on force l'affichage
       if (attempts >= MAX_PAYMENT_ATTEMPTS) {
         if (pollIntervalRef.current) {
           clearInterval(pollIntervalRef.current);
@@ -359,7 +361,10 @@ export function BookingPage({ slug }: BookingPageProps) {
       }
     };
 
+    // ✅ Vérification IMMÉDIATE dès le retour de paiement
     poll();
+
+    // ✅ Puis vérification toutes les 1,5 secondes
     pollIntervalRef.current = setInterval(poll, PAYMENT_POLL_MS);
 
     return () => {
