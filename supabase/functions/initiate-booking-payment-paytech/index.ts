@@ -63,7 +63,7 @@ Deno.serve(async (req: Request) => {
         currency: "XOF",
         ref_command: refCommand,
         command_name: `Réservation ${request.service_name}`,
-        env: "test",
+        env: "prod", // ✅ MODE PRODUCTION ACTIVÉ
         ipn_url: `${SUPABASE_URL}/functions/v1/paytech-booking-webhook`,
         success_url: `https://barber-lunge.vercel.app/booking/${slug || ""}?request_id=${request.id}`,
         cancel_url: `https://barber-lunge.vercel.app/booking/${slug || ""}`,

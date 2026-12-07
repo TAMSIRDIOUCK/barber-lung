@@ -66,10 +66,8 @@ export function SubscribePage({
   const [plansError, setPlansError] = useState('');
 
   const [selectedPlan, setSelectedPlan] = useState<Plan | null>(null);
-  const [paymentMethod, setPaymentMethod] =
-    useState<'wave' | 'orange_money' | null>(null);
+  const [pendingAmount, setPendingAmount] = useState<number | null>(null);
 
-  const [phone, setPhone] = useState('');
   const [loading, setLoading] = useState(false);
   const [step, setStep] = useState<'choose' | 'pay' | 'pending'>('choose');
 
@@ -90,13 +88,13 @@ export function SubscribePage({
   const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
   const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
 
-  // ✅ Nouvelle Edge Function PayTech
+  // Edge Function UnitechPay (la clé API UnitechPay reste côté serveur)
   const edgeFunctionUrl = supabaseUrl
-    ? `${supabaseUrl.replace(/\/$/, '')}/functions/v1/initiate-paytech-payment`
+    ? `${supabaseUrl.replace(/\/$/, '')}/functions/v1/initiate-unitechpay-payment`
     : null;
 
   // =====================================================
-  // 1. CHARGEMENT DU TYPE DE COMPTE
+  // 1. CHARGEMENT DU TYPE DE COMPTE (+ retour de UnitechPay)
   // =====================================================
 
   useEffect(() => {
@@ -111,6 +109,7 @@ export function SubscribePage({
     setPlansLoaded(false);
     setPlansContext(null);
     setSelectedPlan(null);
+    setPendingAmount(null);
     setHasUsedFreeTrial(false);
     setSubscriptionId(null);
     setStep('choose');
@@ -141,6 +140,31 @@ export function SubscribePage({
 
         setAccountType(validType);
         setProfileUserId(userId);
+
+        // Retour depuis la page de paiement UnitechPay
+        const returnState = new URLSearchParams(window.location.search).get('paiement');
+
+        if (returnState === 'retour') {
+          const { data: pend } = await supabase
+            .from('subscriptions')
+            .select('id, subscription_plans(price)')
+            .eq('user_id', userId)
+            .eq('status', 'pending')
+            .eq('is_free_trial', false)
+            .order('id', { ascending: false })
+            .limit(1)
+            .maybeSingle();
+
+          if (!cancelled && pend) {
+            const planRel = (pend as any).subscription_plans;
+            const price = Array.isArray(planRel) ? planRel[0]?.price : planRel?.price;
+            setSubscriptionId(pend.id);
+            setPendingAmount(Number(price ?? 0));
+            setStep('pending');
+          }
+        } else if (returnState === 'annule') {
+          setError('Paiement annulé. Vous pouvez recommencer quand vous voulez.');
+        }
       } catch (err) {
         if (cancelled) return;
         console.error('[SUBSCRIBE] Erreur lecture profil :', err);
@@ -363,12 +387,12 @@ export function SubscribePage({
         } else if (data?.status === 'cancelled') {
           setSubscriptionId(null);
           setSelectedPlan(null);
-          setPaymentMethod(null);
+          setPendingAmount(null);
           setStep('choose');
           setError('Cette tentative est annulée. Si vous avez été débité, contactez le support avant de recommencer.');
         }
       } catch (statusError) {
-        if (!cancelled) console.error('[PAYTECH] Vérification abonnement :', statusError);
+        if (!cancelled) console.error('[UNITECHPAY] Vérification abonnement :', statusError);
       } finally {
         checking = false;
       }
@@ -445,14 +469,14 @@ export function SubscribePage({
   };
 
   // =====================================================
-  // 7. PAIEMENT PAYTECH (CORRIGÉ)
+  // 7. PAIEMENT UNITECHPAY (page de paiement hébergée)
   // =====================================================
 
   const handlePay = async () => {
     if (isSubmittingRef.current) return;
 
-    if (!selectedPlan || !paymentMethod || !phone.trim()) {
-      setError('Remplissez tous les champs.');
+    if (!selectedPlan) {
+      setError('Choisissez une formule.');
       return;
     }
 
@@ -465,16 +489,6 @@ export function SubscribePage({
       setError('Configuration Supabase manquante.');
       return;
     }
-
-    // ✅ Validation simple : 9 chiffres (PayTech gère la suite)
-    const cleanPhone = phone.replace(/\D/g, '');
-    if (!/^(70|75|76|77|78)\d{7}$/.test(cleanPhone)) {
-      setError('Numéro sénégalais invalide. Il doit comporter 9 chiffres (ex: 77 000 00 00).');
-      return;
-    }
-
-    // ✅ Envoi avec le "+" (format standard pour PayTech)
-    const internationalPhone = `+221${cleanPhone}`;
 
     isSubmittingRef.current = true;
     setError('');
@@ -560,19 +574,15 @@ export function SubscribePage({
           user_id: userId,
           subscription_id: sub.id,
           amount: selectedPlan.price,
-          provider: paymentMethod,
+          provider: 'unitechpay',
           status: 'pending',
         });
         if (payErr) throw payErr;
       } else {
-        await supabase.from('payments').update({ provider: paymentMethod }).eq('id', pendingPay.id);
+        await supabase.from('payments').update({ provider: 'unitechpay' }).eq('id', pendingPay.id);
       }
 
-      const nameParts = (userFullName || 'Client LA COUPE').trim().split(/\s+/);
-      const firstName = nameParts[0] || 'Client';
-      const lastName = nameParts.slice(1).join(' ') || 'LA COUPE';
-
-      // ✅ Appel à l'Edge Function PayTech
+      // Appel à l'Edge Function : le prix est relu côté serveur depuis la base
       const response = await fetch(edgeFunctionUrl, {
         method: 'POST',
         headers: {
@@ -580,13 +590,7 @@ export function SubscribePage({
           Authorization: `Bearer ${session.access_token}`,
           apikey: supabaseAnonKey,
         },
-        body: JSON.stringify({
-          phone: internationalPhone,
-          firstName,
-          lastName,
-          email: userEmail,
-          subscription_id: sub.id,
-        }),
+        body: JSON.stringify({ subscription_id: sub.id }),
       });
 
       const responseText = await response.text();
@@ -595,7 +599,7 @@ export function SubscribePage({
       try {
         data = responseText ? JSON.parse(responseText) : {};
       } catch {
-        throw new Error(`Réponse invalide du serveur PayTech : ${responseText.slice(0, 300)}`);
+        throw new Error(`Réponse invalide du serveur : ${responseText.slice(0, 300)}`);
       }
 
       if (!response.ok) {
@@ -603,6 +607,7 @@ export function SubscribePage({
         throw new Error(serverError || `Erreur serveur (${response.status}).`);
       }
 
+      setPendingAmount(selectedPlan.price);
       setStep('pending');
       setSubscriptionId(sub.id);
 
@@ -611,31 +616,35 @@ export function SubscribePage({
       if (checkoutUrl) {
         try {
           const parsedCheckoutUrl = new URL(checkoutUrl);
-          const isAllowedUrl = parsedCheckoutUrl.protocol === 'https:' && parsedCheckoutUrl.username === '' && parsedCheckoutUrl.password === '';
-          
+          const isAllowedUrl =
+            parsedCheckoutUrl.protocol === 'https:' &&
+            parsedCheckoutUrl.username === '' &&
+            parsedCheckoutUrl.password === '';
+
           if (!isAllowedUrl) throw new Error(`URL non sécurisée : ${parsedCheckoutUrl.hostname}`);
 
           redirecting = true;
-          console.info('[PAYTECH] Redirection vers:', parsedCheckoutUrl.hostname);
-          
+          console.info('[UNITECHPAY] Redirection vers:', parsedCheckoutUrl.hostname);
+
           window.location.assign(parsedCheckoutUrl.toString());
         } catch (urlError) {
-          console.error('[PAYTECH] URL refusée :', urlError);
-          setError('Le paiement a été initié, mais PayTech a renvoyé une adresse invalide. Ne payez pas une deuxième fois.');
+          console.error('[UNITECHPAY] URL refusée :', urlError);
+          setError('Le paiement a été initié, mais une adresse invalide a été renvoyée. Ne payez pas une deuxième fois.');
           setLoading(false);
           isSubmittingRef.current = false;
         }
       } else {
-        setError('Demande envoyée. Confirmez sur votre téléphone. Nous attendons la confirmation.');
+        setError('Aucune page de paiement reçue. Contactez le support avant de recommencer.');
       }
     } catch (e: any) {
-      console.error('[PAYTECH] Erreur paiement :', e);
+      console.error('[UNITECHPAY] Erreur paiement :', e);
       if (createdSubscriptionId !== null) {
         setSubscriptionId(createdSubscriptionId);
+        setPendingAmount(selectedPlan.price);
         setStep('pending');
         setError(`${e.message || 'Réponse incertaine.'} Si votre compte a été débité, ne recommencez pas.`);
       } else {
-        setError(e.message || "Une erreur est survenue.");
+        setError(e.message || 'Une erreur est survenue.');
         setStep('choose');
       }
     } finally {
@@ -673,7 +682,7 @@ export function SubscribePage({
       if (currentSub.status === 'cancelled') {
         setSubscriptionId(null);
         setSelectedPlan(null);
-        setPaymentMethod(null);
+        setPendingAmount(null);
         setStep('choose');
         setError('Cette tentative est déjà annulée.');
         return;
@@ -712,11 +721,11 @@ export function SubscribePage({
 
       setSubscriptionId(null);
       setSelectedPlan(null);
-      setPaymentMethod(null);
+      setPendingAmount(null);
       setStep('choose');
       setError('Votre tentative a été annulée dans LA COUPE.');
     } catch (e: any) {
-      console.error('[PAYTECH] Erreur annulation :', e);
+      console.error('[UNITECHPAY] Erreur annulation :', e);
       setError(e.message || 'Impossible de confirmer cette annulation.');
     } finally {
       setLoading(false);
@@ -794,6 +803,8 @@ export function SubscribePage({
     plansContext === expectedPlansContext && profileLoaded && profileUserId === userId
       ? plans.filter((plan) => plan.account_type === accountType && plan.is_free !== true).slice(0, 2)
       : [];
+
+  const pendingDisplayAmount = selectedPlan?.price ?? pendingAmount;
 
   // =====================================================
   // 13. AFFICHAGE
@@ -927,45 +938,10 @@ export function SubscribePage({
               Abonnement <span className="text-white font-bold">{selectedPlan.name}</span> — {formatCFA(selectedPlan.price)}
             </p>
 
-            <div className="mb-6">
-              <label className="text-zinc-400 text-xs font-bold uppercase tracking-wider mb-3 block">Méthode de paiement</label>
-              <div className="grid grid-cols-2 gap-3">
-                {[
-                  { id: 'wave', label: 'Wave', logo: '/assets/wavw.png' },
-                  { id: 'orange_money', label: 'Orange Money', logo: '/assets/orange.png' },
-                ].map((method) => (
-                  <button
-                    key={method.id}
-                    onClick={() => setPaymentMethod(method.id as 'wave' | 'orange_money')}
-                    className={`border-2 rounded-xl p-4 font-bold transition flex flex-col items-center gap-2 ${
-                      paymentMethod === method.id ? 'border-white text-white' : 'border-zinc-700 text-zinc-400 hover:border-zinc-500'
-                    }`}
-                  >
-                    <img
-                      src={method.logo}
-                      alt={method.label}
-                      className="w-10 h-10 object-contain rounded-lg"
-                      onError={(e) => { e.currentTarget.style.display = 'none'; }}
-                    />
-                    {method.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="mb-6">
-              <label className="text-zinc-400 text-xs font-bold uppercase tracking-wider mb-1.5 block">Numéro de téléphone</label>
-              <div className="flex items-center w-full bg-zinc-800 text-white rounded-xl border border-zinc-600 focus-within:border-white transition overflow-hidden">
-                <span className="pl-4 pr-2 text-zinc-400 font-medium">+221</span>
-                <input
-                  type="tel"
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value.replace(/\D/g, '').slice(0, 9))}
-                  placeholder="77 000 00 00"
-                  maxLength={9}
-                  className="w-full bg-transparent py-3 pr-4 focus:outline-none"
-                />
-              </div>
+            <div className="bg-zinc-900 border border-zinc-700 rounded-xl p-4 mb-6">
+              <p className="text-zinc-300 text-sm leading-relaxed">
+                Vous allez être redirigé vers la page de paiement sécurisée. Vous y choisirez Wave ou Orange Money et saisirez votre numéro.
+              </p>
             </div>
 
             {error && <div className="bg-red-950 border border-red-700 text-red-300 text-sm rounded-xl px-4 py-3 mb-4">{error}</div>}
@@ -977,37 +953,49 @@ export function SubscribePage({
 
             <button
               onClick={handlePay}
-              disabled={loading || !paymentMethod || phone.length < 9}
+              disabled={loading}
               className="w-full bg-white text-black py-4 rounded-xl font-bold text-base hover:bg-zinc-200 transition disabled:opacity-50"
             >
               {loading ? <Loader className="w-4 h-4 animate-spin mx-auto" /> : `Payer ${formatCFA(selectedPlan.price)}`}
             </button>
-            <p className="text-center text-zinc-600 text-xs mt-4">Paiement sécurisé avec PayTech</p>
+            <p className="text-center text-zinc-600 text-xs mt-4">Paiement sécurisé avec UnitechPay</p>
           </div>
         )}
 
-        {step === 'pending' && selectedPlan && (
+        {step === 'pending' && (
           <div className="text-center py-12">
             <div className="w-16 h-16 bg-yellow-500/20 rounded-full flex items-center justify-center mx-auto mb-6">
               <Loader className="w-8 h-8 text-yellow-400 animate-spin" />
             </div>
             <h2 className="text-white text-2xl font-bold mb-3">Paiement en attente</h2>
             <p className="text-zinc-400 text-sm leading-relaxed max-w-sm mx-auto">
-              Si vous avez déjà confirmé le paiement, ne recommencez pas.<br/>
-              Votre abonnement sera activé après confirmation par PayTech.
+              Si vous avez déjà confirmé le paiement, ne recommencez pas.<br />
+              Votre abonnement sera activé après confirmation par UnitechPay.
             </p>
 
-            <div className="mt-8 bg-zinc-900 border border-zinc-700 rounded-xl px-6 py-4 inline-block">
-              <p className="text-zinc-400 text-xs">Montant</p>
-              <p className="text-white text-2xl font-bold">{formatCFA(selectedPlan.price)}</p>
-            </div>
+            {pendingDisplayAmount ? (
+              <div className="mt-8 bg-zinc-900 border border-zinc-700 rounded-xl px-6 py-4 inline-block">
+                <p className="text-zinc-400 text-xs">Montant</p>
+                <p className="text-white text-2xl font-bold">{formatCFA(pendingDisplayAmount)}</p>
+              </div>
+            ) : null}
 
             {error && <div className="mt-4 p-3 bg-red-950 border border-red-700 text-red-300 text-sm rounded-xl">{error}</div>}
 
-            <button type="button" onClick={() => { setError(''); setStep('pay'); }} disabled={loading} className="mt-8 w-full bg-white text-black py-4 rounded-xl font-bold hover:bg-zinc-200 transition disabled:opacity-50">
+            <button
+              type="button"
+              onClick={() => { setError(''); setStep('choose'); }}
+              disabled={loading}
+              className="mt-8 w-full bg-white text-black py-4 rounded-xl font-bold hover:bg-zinc-200 transition disabled:opacity-50"
+            >
               Relancer le paiement
             </button>
-            <button type="button" onClick={handleCancelPending} disabled={loading} className="mt-4 w-full border border-red-700 text-red-400 py-4 rounded-xl font-bold hover:bg-red-950 transition disabled:opacity-50">
+            <button
+              type="button"
+              onClick={handleCancelPending}
+              disabled={loading}
+              className="mt-4 w-full border border-red-700 text-red-400 py-4 rounded-xl font-bold hover:bg-red-950 transition disabled:opacity-50"
+            >
               {loading ? <Loader className="w-4 h-4 animate-spin mx-auto" /> : 'Annuler la tentative'}
             </button>
           </div>

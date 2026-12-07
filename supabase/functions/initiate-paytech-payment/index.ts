@@ -122,14 +122,14 @@ Deno.serve(async (req: Request) => {
 
     const safeOrigin = ALLOWED_ORIGINS.includes(origin) ? origin : ALLOWED_ORIGINS[0];
 
-    // ✅ MODE TEST ACTIVÉ POUR L'INTÉGRATION
+    // ✅ MODE PRODUCTION ACTIVÉ
     const paytechPayload = {
       item_name: `Abonnement ${plan.name} - LA COUPE`,
       item_price: Number(plan.price),
       currency: "XOF",
       ref_command: `SUB-${sub.id}-${Date.now()}`,
       command_name: `Abonnement ${plan.name}`,
-      env: "test", // 👈 Passé de "prod" à "test" pour éviter le blocage KYC
+      env: "prod", // ✅ MODE PRODUCTION
       ipn_url: `${SUPABASE_URL}/functions/v1/paytech-webhook`,
       success_url: `${safeOrigin}/auth/callback`,
       cancel_url: `${safeOrigin}/subscribe`,
@@ -139,7 +139,7 @@ Deno.serve(async (req: Request) => {
       }),
     };
 
-    console.log("[PAYTECH] Envoi requête (mode test):", {
+    console.log("[PAYTECH] Envoi requête (mode prod):", {
         subscription_id: sub.id,
         amount: plan.price,
         ref_command: paytechPayload.ref_command
