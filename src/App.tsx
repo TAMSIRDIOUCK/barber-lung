@@ -34,201 +34,6 @@ interface AppProps {
   onNavigateToAuth: (page: 'login' | 'register') => void;
 }
 
-// ============================================================
-// PaymentSuccessPage
-// ============================================================
-function PaymentSuccessPage({ onComplete }: { onComplete: () => void }) {
-  const [countdown] = useState(3);
-  const [status, setStatus] = useState<'checking' | 'activating' | 'success'>('checking');
-  const [error] = useState<string | null>(null);
-  const [attempts, setAttempts] = useState(0);
-  const wasOpenedAsPopup = !!window.opener;
-  const completedRef = useRef(false);
-
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const subscriptionId = params.get('subscription_id');
-
-    const redirectAfterSuccess = () => {
-      if (completedRef.current) return;
-      completedRef.current = true;
-      if (wasOpenedAsPopup) {
-        setTimeout(() => {
-          try { window.close(); } catch {}
-          setTimeout(() => { window.location.href = '/'; }, 500);
-        }, 2000);
-      } else {
-        setTimeout(() => onComplete(), 2000);
-      }
-    };
-
-    if (!subscriptionId) {
-      const checkSession = async () => {
-        try {
-          const { data: { session } } = await supabase.auth.getSession();
-          void session;
-          setStatus('success');
-          redirectAfterSuccess();
-        } catch {
-          setStatus('success');
-          setTimeout(() => onComplete(), 1500);
-        }
-      };
-      checkSession();
-      return;
-    }
-
-    let attemptsCount = 0;
-    const maxAttempts = 20;
-    let intervalId: ReturnType<typeof setInterval> | null = null;
-
-    const checkSubscription = async (): Promise<boolean> => {
-      attemptsCount++;
-      setAttempts(attemptsCount);
-      try {
-        const { data: subById } = await supabase
-          .from('subscriptions')
-          .select('id, status')
-          .eq('id', parseInt(subscriptionId))
-          .maybeSingle();
-        if (subById?.status === 'active') return true;
-
-        const { data: { session } } = await supabase.auth.getSession();
-        if (session?.user) {
-          const { data: subs } = await supabase
-            .from('subscriptions')
-            .select('id, status, expires_at')
-            .eq('user_id', session.user.id)
-            .in('status', ['active', 'actif'])
-            .limit(5);
-          const now = new Date();
-          const validSub = subs?.find((s: any) => {
-            const statusOk = ['active', 'actif'].includes((s.status || '').toLowerCase());
-            const dateOk = !s.expires_at || new Date(s.expires_at) > now;
-            return statusOk && dateOk;
-          });
-          if (validSub) return true;
-        }
-        return false;
-      } catch { return false; }
-    };
-
-    setStatus('activating');
-    intervalId = setInterval(async () => {
-      const isActive = await checkSubscription();
-      if (isActive) {
-        if (intervalId) clearInterval(intervalId);
-        setStatus('success');
-        redirectAfterSuccess();
-        return;
-      }
-      if (attemptsCount >= maxAttempts) {
-        if (intervalId) clearInterval(intervalId);
-        setStatus('success');
-        redirectAfterSuccess();
-      }
-    }, 1500);
-
-    return () => { if (intervalId) clearInterval(intervalId); };
-  }, [onComplete, wasOpenedAsPopup]);
-
-  return (
-    <div className="min-h-screen bg-black flex items-center justify-center p-4">
-      <div className="text-center max-w-md">
-        {error && (
-          <div className="mb-4 p-3 bg-red-950 border border-red-700 text-red-300 text-sm rounded-xl">{error}</div>
-        )}
-        {status === 'checking' && (
-          <>
-            <Loader className="w-16 h-16 text-white mx-auto mb-4 animate-spin" />
-            <h2 className="text-white text-xl font-bold">Verification du paiement...</h2>
-          </>
-        )}
-        {status === 'activating' && (
-          <>
-            <div className="w-16 h-16 bg-yellow-500/20 rounded-full flex items-center justify-center mx-auto mb-4">
-              <Loader className="w-8 h-8 text-yellow-400 animate-spin" />
-            </div>
-            <h2 className="text-white text-xl font-bold">Activation en cours...</h2>
-            <p className="text-zinc-500 text-sm mt-2">Verification {attempts}/20</p>
-          </>
-        )}
-        {status === 'success' && (
-          <>
-            <div className="w-20 h-20 bg-green-500/20 rounded-full flex items-center justify-center mx-auto mb-4">
-              <CheckCircle2 className="w-10 h-10 text-green-400" />
-            </div>
-            <h2 className="text-white text-2xl font-bold mb-2">Paiement reussi</h2>
-            <p className="text-zinc-400 mb-4">Votre abonnement est maintenant actif.</p>
-            <p className="text-zinc-500 text-sm">
-              Redirection dans {countdown} seconde{countdown > 1 ? 's' : ''}...
-            </p>
-            <button
-              onClick={onComplete}
-              className="mt-6 bg-white text-black px-6 py-3 rounded-xl font-bold hover:bg-zinc-200 transition"
-            >
-              Continuer maintenant
-            </button>
-          </>
-        )}
-      </div>
-    </div>
-  );
-}
-
-// ============================================================
-// PaymentCancelPage
-// ============================================================
-function PaymentCancelPage({ onComplete }: { onComplete: () => void }) {
-  const [countdown, setCountdown] = useState(5);
-  const wasOpenedAsPopup = !!window.opener;
-
-  useEffect(() => {
-    const timer = setInterval(() => {
-      setCountdown((prev) => {
-        if (prev <= 1) {
-          clearInterval(timer);
-          if (wasOpenedAsPopup) {
-            try { window.close(); } catch {}
-            setTimeout(() => { window.location.href = '/'; }, 300);
-          } else {
-            onComplete();
-          }
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => clearInterval(timer);
-  }, [onComplete, wasOpenedAsPopup]);
-
-  return (
-    <div className="min-h-screen bg-black flex items-center justify-center p-4">
-      <div className="text-center max-w-md">
-        <div className="w-20 h-20 bg-red-500/20 rounded-full flex items-center justify-center mx-auto mb-4">
-          <X className="w-10 h-10 text-red-400" />
-        </div>
-        <h2 className="text-white text-2xl font-bold mb-2">Paiement annule</h2>
-        <p className="text-zinc-400 mb-4">Vous n'avez pas confirme le paiement.</p>
-        <p className="text-zinc-500 text-sm">Redirection dans {countdown} seconde{countdown > 1 ? 's' : ''}...</p>
-        <button
-          onClick={() => {
-            if (wasOpenedAsPopup) {
-              try { window.close(); } catch {}
-              setTimeout(() => { window.location.href = '/'; }, 300);
-            } else {
-              onComplete();
-            }
-          }}
-          className="mt-4 bg-white text-black px-6 py-2 rounded-lg font-semibold hover:bg-zinc-200 transition"
-        >
-          Retour a l'accueil
-        </button>
-      </div>
-    </div>
-  );
-}
-
 function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps) {
   const [currentPage, setCurrentPage] = useState<Page>('home');
   const [refreshTrigger, setRefreshTrigger] = useState(0);
@@ -243,8 +48,6 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
   const [accountTypeError, setAccountTypeError] = useState('');
   const isBarber = accountType === 'barber';
 
-  const [showPaymentSuccess, setShowPaymentSuccess] = useState(false);
-  const [showPaymentCancel, setShowPaymentCancel] = useState(false);
   const [hasActiveBanner, setHasActiveBanner] = useState(false);
   const [checkingBanner, setCheckingBanner] = useState(true);
   const [showRenewPage, setShowRenewPage] = useState(false);
@@ -334,22 +137,24 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
     return { show: false, message: '' };
   }, [authUser, isBarber]);
 
+  // ✅ SUPPRESSION DE LA PAGE INTERMÉDIAIRE : Détection du retour et rafraîchissement direct
   useEffect(() => {
-    const handlePaymentReturn = () => {
-      // ✅ CORRECTION DU 404 : On vérifie si on est sur la page de callback
+    const handlePaymentReturn = async () => {
       const path = window.location.pathname;
       const params = new URLSearchParams(window.location.search);
       const isSuccess = params.get('payment_success') === 'true';
       const isCancelled = params.get('payment_cancelled') === 'true';
+      const isUnitechpayReturn = params.get('paiement') === 'retour';
       const subscriptionId = params.get('subscription_id');
 
-      if (path === '/auth/callback' || isSuccess || subscriptionId) {
-        setShowPaymentSuccess(true);
-        // Optionnel : on nettoie l'URL pour ne pas garder /auth/callback en mémoire
+      if (path === '/auth/callback' || isSuccess || subscriptionId || isUnitechpayReturn) {
+        // On nettoie l'URL
         window.history.replaceState({}, document.title, '/');
-      } else if (isCancelled) {
-        setShowPaymentCancel(true);
+        // On force le rechargement de l'application (qui rechargera l'abonnement via Clientapp)
+        window.location.reload(); 
+      } else if (isCancelled || params.get('paiement') === 'annule') {
         window.history.replaceState({}, document.title, '/');
+        window.location.reload();
       }
     };
     handlePaymentReturn();
@@ -385,13 +190,6 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
     };
     checkActiveBanner();
   }, []);
-
-  const handlePaymentComplete = () => {
-    setShowPaymentSuccess(false);
-    setShowPaymentCancel(false);
-    window.history.replaceState({}, document.title, '/');
-    window.location.href = '/';
-  };
 
   // Chargement sécurisé du rôle et du type pour CHAQUE utilisateur connecté.
   useEffect(() => {
@@ -588,26 +386,11 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
     } catch {}
   };
 
-  const appPages: { id: Page; label: string; Icon: any }[] = isBarber
-    ? [
-        { id: 'home', label: 'Services', Icon: Scissors },
-        { id: 'bookings', label: 'Reservations', Icon: CalendarCheck },
-      ]
-    : [
-        { id: 'home', label: 'Services', Icon: Scissors },
-        { id: 'bookings', label: 'Reservations', Icon: CalendarCheck },
-        { id: 'revenue', label: 'Revenus', Icon: TrendingUp },
-        { id: 'expenses', label: 'Depenses', Icon: DollarSign },
-      ];
-
   const expiryDate = authUser?.subscription?.expires_at
     ? new Date(authUser.subscription.expires_at).toLocaleDateString('fr-FR', {
         day: '2-digit', month: 'short', year: 'numeric'
       })
     : 'N/A';
-
-  if (showPaymentSuccess) return <PaymentSuccessPage onComplete={handlePaymentComplete} />;
-  if (showPaymentCancel) return <PaymentCancelPage onComplete={handlePaymentComplete} />;
 
   if (currentPage === 'booking' && bookingSlug) {
     return (
