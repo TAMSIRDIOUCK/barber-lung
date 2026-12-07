@@ -57,8 +57,8 @@ const MAX_PAYMENT_ATTEMPTS = 30;
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const baseUrl = import.meta.env.VITE_APP_URL || window.location.origin;
 
-// ✅ Nouvelle fonction Edge pour PayTech
-const FUNCTION_URL = `${supabaseUrl}/functions/v1/initiate-booking-payment-paytech`;
+// ✅ Nouvelle fonction Edge pour UnitechPay
+const FUNCTION_URL = `${supabaseUrl}/functions/v1/initiate-unitechpay-booking-payment`;
 
 export function BookingPage({ slug }: BookingPageProps) {
   const [settings, setSettings] = useState<SalonSettings | null>(null);
@@ -83,7 +83,6 @@ export function BookingPage({ slug }: BookingPageProps) {
   const paymentWindowRef = useRef<Window | null>(null);
   const pollIntervalRef = useRef<NodeJS.Timeout | null>(null);
 
-  // ✅ Garde-fou : évite d'appeler showSuccessFor plusieurs fois
   const hasShownSuccessRef = useRef(false);
 
   const [form, setForm] = useState<BookingForm>({
@@ -173,10 +172,8 @@ export function BookingPage({ slug }: BookingPageProps) {
     return () => clearInterval(id);
   }, [form.date, settings, loadingSlots, refreshSlots]);
 
-  // ✅ CORRIGÉ : attend la VRAIE ligne bookings (scannable) avant de valider
   const checkBookingStatus = useCallback(async (reqId: string): Promise<{ found: boolean; data?: any }> => {
     try {
-      // Priorité 1 : la vraie ligne bookings (source de vérité, QR scannable)
       const { data: finalBooking, error: bookingsError } = await supabase
         .from('bookings').select('*').eq('request_id', reqId).maybeSingle();
 
@@ -184,7 +181,6 @@ export function BookingPage({ slug }: BookingPageProps) {
 
       if (finalBooking?.id) return { found: true, data: finalBooking };
 
-      // Priorité 2 : la demande est-elle marquée payée ?
       const { data: request, error: requestError } = await supabase
         .from('booking_requests').select('*').eq('id', reqId).maybeSingle();
 
@@ -196,7 +192,6 @@ export function BookingPage({ slug }: BookingPageProps) {
           request.request_status === 'confirmed' ||
           request.request_status === 'paid'
         ) {
-          // ✅ Attendre que le webhook PayTech crée la vraie ligne bookings (max ~8s)
           for (let i = 0; i < 5; i++) {
             await new Promise(resolve => setTimeout(resolve, 1600));
             const { data: retry } = await supabase
@@ -204,7 +199,6 @@ export function BookingPage({ slug }: BookingPageProps) {
             if (retry?.id) return { found: true, data: retry };
           }
 
-          // Dernier recours : fallback NON scannable (mais client voit son ticket)
           return {
             found: true,
             data: {
@@ -219,7 +213,7 @@ export function BookingPage({ slug }: BookingPageProps) {
               client_phone: request.client_phone,
               barber_name: request.barber_name,
               barber_id: request.barber_id || form.barberId,
-              salon_user_id: request.salon_user_id, // ✅ Ajouté pour éviter les 400 si fallback
+              salon_user_id: request.salon_user_id,
               status: 'confirmed',
               is_fallback: true,
             },
@@ -241,19 +235,10 @@ export function BookingPage({ slug }: BookingPageProps) {
       const userId = session?.user?.id || null;
       const ticketNumber = booking.ticket_number || `LC-${Date.now().toString().slice(-8)}`;
 
-      console.log('💾 Sauvegarde dans booking_history:', {
-        device_id: deviceId,
-        user_id: userId,
-        ticket: ticketNumber,
-        barber_id: booking.barber_id || form.barberId,
-        is_fallback: !!booking.is_fallback,
-      });
-
-      const { data, error } = await supabase
+      const { error } = await supabase
         .from('booking_history')
         .upsert({
           request_id: requestId || booking.request_id || booking.id,
-          // ✅ Si fallback, booking_id reste null → sera mis à jour si le webhook crée la vraie ligne plus tard
           booking_id: booking.is_fallback ? null : booking.id,
           device_id: deviceId,
           user_id: userId,
@@ -271,22 +256,15 @@ export function BookingPage({ slug }: BookingPageProps) {
           ticket_number: ticketNumber,
           qr_code_data: qrData,
           payment_status: 'paid',
-        }, { onConflict: 'request_id', ignoreDuplicates: false })
-        .select();
+        }, { onConflict: 'request_id', ignoreDuplicates: false });
 
-      if (error) {
-        console.error('⚠️ Erreur sauvegarde historique:', error);
-      } else {
-        console.log('✅ Historique sauvegardé:', data);
-      }
+      if (error) console.error('⚠️ Erreur sauvegarde historique:', error);
     } catch (err) {
       console.error('❌ Erreur saveToHistory:', err);
     }
   }, [requestId, settings, form]);
 
-  // ✅ CORRIGÉ : ne déclenche le SMS que si le webhook ne l'a pas déjà fait
   const showSuccessFor = useCallback(async (booking: any) => {
-    // Garde-fou : on n'exécute showSuccessFor qu'une seule fois
     if (hasShownSuccessRef.current) return;
     hasShownSuccessRef.current = true;
 
@@ -314,7 +292,7 @@ export function BookingPage({ slug }: BookingPageProps) {
       ticket_number: ticketNumber,
       salon_name: settings?.salon_name,
       salon_slug: settings?.slug,
-      salon_user_id: settings?.user_id || booking.salon_user_id, // ✅ Assure la présence du salon_user_id
+      salon_user_id: settings?.user_id || booking.salon_user_id,
       barber_id: booking.barber_id || form.barberId,
       barber_name: booking.barber_name || form.barberName,
     };
@@ -322,14 +300,12 @@ export function BookingPage({ slug }: BookingPageProps) {
     setBookingData(enrichedBooking);
     await saveToHistory(enrichedBooking, qrData);
 
-    // ✅ Le SMS est envoyé par le webhook PayTech (source de vérité).
-    // On ne le relance ici QUE pour les fallbacks ET si on a le salon_user_id.
     if (booking.is_fallback && enrichedBooking.salon_user_id) {
       supabase.functions.invoke('send-booking-confirmation', {
         body: { record: enrichedBooking },
       }).catch((err) => console.error('Erreur envoi SMS fallback:', err));
     } else {
-      console.log('SMS ignoré côté client : géré par le webhook PayTech.');
+      console.log('SMS ignoré côté client : géré par le webhook UnitechPay.');
     }
 
     setStep('success');
@@ -344,7 +320,7 @@ export function BookingPage({ slug }: BookingPageProps) {
 
     const poll = async () => {
       if (isCancelled) return;
-      if (hasShownSuccessRef.current) return; // ✅ déjà affiché, on stoppe
+      if (hasShownSuccessRef.current) return;
       attempts++;
       setPaymentAttempts(attempts);
 
@@ -376,7 +352,7 @@ export function BookingPage({ slug }: BookingPageProps) {
           client_phone: form.client_phone,
           barber_id: form.barberId,
           barber_name: form.barberName,
-          salon_user_id: settings?.user_id, // ✅ Ajouté ici aussi
+          salon_user_id: settings?.user_id,
           is_fallback: true,
         };
         await showSuccessFor(fallbackBooking);
@@ -479,12 +455,6 @@ export function BookingPage({ slug }: BookingPageProps) {
       localStorage.setItem('last_client_phone', form.client_phone);
       localStorage.setItem('last_device_id', deviceId);
 
-      console.log('💾 Insertion booking_requests:', {
-        device_id: deviceId,
-        user_id: userId,
-        barber_id: form.barberId,
-      });
-
       const { data: reqRow, error } = await supabase
         .from('booking_requests')
         .insert({
@@ -512,7 +482,7 @@ export function BookingPage({ slug }: BookingPageProps) {
 
       setRequestId(reqRow.id);
 
-      // ✅ Appel à l'Edge Function PayTech
+      // ✅ Appel à l'Edge Function UnitechPay
       const res = await fetch(FUNCTION_URL, {
         method: 'POST',
         headers: {
@@ -526,7 +496,7 @@ export function BookingPage({ slug }: BookingPageProps) {
           customer_name: form.client_name,
           customer_email: '',
           description: `Réservation ${name}`,
-          slug: slug, // ✅ LIGNE AJOUTÉE ICI
+          slug: slug,
           return_url: `${baseUrl}/booking/${slug}?request_id=${reqRow.id}`,
           cancel_url: `${baseUrl}/booking/${slug}`,
         }),
@@ -574,7 +544,7 @@ export function BookingPage({ slug }: BookingPageProps) {
     setForm({ client_name: '', client_phone: '', eventService: null, barberId: null, barberName: '', date: '', time: '', note: '', paymentMethod: null });
     setBookingData(null); setStep('form'); setQrCodeUrl(''); setRequestId(null);
     setSubmitError(''); setErrors({}); setPaymentAttempts(0);
-    hasShownSuccessRef.current = false; // ✅ reset du garde-fou
+    hasShownSuccessRef.current = false;
   };
 
   const forceCheckNow = async () => {
