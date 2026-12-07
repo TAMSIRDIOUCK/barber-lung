@@ -52,8 +52,6 @@ function getDeviceId(): string {
 }
 
 const POLL_MS = 15000;
-const PAYMENT_POLL_MS = 1500; 
-const MAX_PAYMENT_ATTEMPTS = 20; 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const baseUrl = import.meta.env.VITE_APP_URL || window.location.origin;
 
@@ -74,16 +72,12 @@ export function BookingPage({ slug }: BookingPageProps) {
 
   const [subscription, setSubscription] = useState<SubscriptionState | null>(null);
 
-  const [step, setStep] = useState<'form' | 'pay' | 'waiting' | 'success'>('form');
+  const [step, setStep] = useState<'form' | 'pay' | 'success' | 'loading'>('form');
   const [bookingData, setBookingData] = useState<any>(null);
   const [requestId, setRequestId] = useState<string | null>(null);
-  const [paymentAttempts, setPaymentAttempts] = useState(0);
   const isSubmittingRef = useRef(false);
   const paymentWindowRef = useRef<Window | null>(null);
-  const pollIntervalRef = useRef<NodeJS.Timeout | null>(null);
 
-  const hasShownSuccessRef = useRef(false);
-  
   const formRef = useRef<BookingForm>({
     client_name: '', client_phone: '', eventService: null,
     barberId: null, barberName: '', date: '', time: '', note: '', paymentMethod: null,
@@ -124,13 +118,172 @@ export function BookingPage({ slug }: BookingPageProps) {
     load();
   }, [slug]);
 
+  // ✅ NOUVEAU : Dès qu'il y a un request_id dans l'URL, on charge et affiche le ticket IMMÉDIATEMENT
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const resumeReq = params.get('request_id');
     if (!resumeReq) return;
+
     setRequestId(resumeReq);
-    setStep('waiting');
+    setStep('loading');
+
+    const loadTicketImmediately = async () => {
+      // 1. Chercher d'abord dans bookings (si le webhook a été rapide)
+      const { data: finalBooking } = await supabase
+        .from('bookings').select('*').eq('request_id', resumeReq).maybeSingle();
+
+      if (finalBooking) {
+        await showTicket(finalBooking);
+        return;
+      }
+
+      // 2. Sinon, utiliser les données de booking_requests (qui existent forcément)
+      const { data: request } = await supabase
+        .from('booking_requests').select('*').eq('id', resumeReq).maybeSingle();
+
+      if (request) {
+        // On affiche le ticket avec les données de la demande
+        await showTicket({
+          id: request.id,
+          request_id: request.id,
+          ticket_number: `TKT-${Date.now().toString().slice(-8)}`,
+          service_name: request.service_name,
+          service_price: request.service_price,
+          booking_date: request.booking_date,
+          booking_time: request.booking_time,
+          client_name: request.client_name,
+          client_phone: request.client_phone,
+          barber_name: request.barber_name,
+          salon_user_id: request.salon_user_id,
+          status: 'confirmed',
+          is_fallback: true,
+        });
+
+        // ✅ On lance la création de secours en arrière-plan (sans bloquer l'affichage)
+        createBookingInBackground(request);
+        return;
+      }
+
+      // Si vraiment rien n'est trouvé, on reste sur le formulaire
+      setStep('form');
+    };
+
+    loadTicketImmediately();
   }, []);
+
+  // ✅ Créer la réservation en arrière-plan (pour le salon)
+  const createBookingInBackground = async (request: any) => {
+    try {
+      const ticketNumber = `TKT-${Date.now().toString().slice(-8)}`;
+      
+      const { data: newBooking, error } = await supabase
+        .from('bookings')
+        .insert({
+          salon_user_id: request.salon_user_id,
+          request_id: request.id,
+          ticket_number: ticketNumber,
+          client_name: request.client_name,
+          client_phone: request.client_phone,
+          service_name: request.service_name,
+          service_price: request.service_price,
+          net_amount: Math.round(request.service_price * 0.85),
+          barber_id: request.barber_id,
+          barber_name: request.barber_name,
+          booking_date: request.booking_date,
+          booking_time: request.booking_time,
+          note: request.note,
+          status: 'confirmed',
+          payment_status: 'paid',
+          qr_code: '{}',
+        })
+        .select()
+        .single();
+
+      if (error) {
+        // Si la ligne existe déjà (le webhook a été plus rapide), on ignore
+        if (error.code === '23505') {
+          console.log('La réservation existe déjà (créée par le webhook)');
+        } else {
+          console.error('Erreur création background:', error);
+        }
+      } else {
+        console.log('✅ Réservation créée en arrière-plan:', newBooking.ticket_number);
+        // Envoyer le SMS une fois la ligne créée
+        supabase.functions.invoke('send-booking-confirmation', {
+          body: { record: newBooking },
+        }).catch((err) => console.error('Erreur SMS:', err));
+      }
+    } catch (err) {
+      console.error('Erreur createBookingInBackground:', err);
+    }
+  };
+
+  // ✅ Afficher le ticket avec le QR Code (instantanément)
+  const showTicket = async (booking: any) => {
+    const ticketNumber = booking.ticket_number || `LC-${Date.now().toString().slice(-8)}`;
+
+    const qrData = JSON.stringify({
+      booking_id: booking.id,
+      ticket_number: ticketNumber,
+      service: booking.service_name,
+      date: booking.booking_date,
+      time: booking.booking_time,
+      client: booking.client_name,
+      price: booking.service_price,
+    });
+
+    const qr = await QRCode.toDataURL(qrData.slice(0, 200), {
+      width: 280, margin: 2, errorCorrectionLevel: 'M',
+      color: { dark: '#000000', light: '#FFFFFF' }
+    }).catch(() => '');
+
+    setQrCodeUrl(qr);
+
+    setBookingData({
+      ...booking,
+      ticket_number: ticketNumber,
+      salon_name: settings?.salon_name || 'Mon Salon',
+    });
+
+    // Sauvegarder dans l'historique (en arrière-plan)
+    saveToHistory(booking, qrData);
+
+    setStep('success');
+    window.history.replaceState({}, '', window.location.pathname);
+  };
+
+  const saveToHistory = async (booking: any, qrData: string) => {
+    try {
+      const deviceId = getDeviceId();
+      const { data: { session } } = await supabase.auth.getSession();
+      const userId = session?.user?.id || null;
+
+      await supabase
+        .from('booking_history')
+        .upsert({
+          request_id: booking.request_id || booking.id,
+          booking_id: booking.is_fallback ? null : booking.id,
+          device_id: deviceId,
+          user_id: userId,
+          client_name: booking.client_name,
+          client_phone: booking.client_phone,
+          salon_user_id: booking.salon_user_id,
+          salon_name: settings?.salon_name || 'Mon Salon',
+          salon_slug: settings?.slug || 'salon',
+          service_name: booking.service_name,
+          service_price: booking.service_price,
+          barber_name: booking.barber_name || null,
+          barber_id: null,
+          booking_date: booking.booking_date,
+          booking_time: booking.booking_time,
+          ticket_number: booking.ticket_number,
+          qr_code_data: qrData,
+          payment_status: 'paid',
+        }, { onConflict: 'request_id', ignoreDuplicates: false });
+    } catch (err) {
+      console.error('Erreur saveToHistory:', err);
+    }
+  };
 
   const refreshSlots = useCallback(async (silent = false) => {
     if (!form.date || !settings) return;
@@ -176,253 +329,6 @@ export function BookingPage({ slug }: BookingPageProps) {
     }, POLL_MS);
     return () => clearInterval(id);
   }, [form.date, settings, loadingSlots, refreshSlots]);
-
-  // ✅ FONCTION CORRIGÉE : Création de secours après 5 tentatives
-  const checkBookingStatus = useCallback(async (reqId: string, attempts: number): Promise<{ found: boolean; data?: any }> => {
-    try {
-      // 1. Chercher par request_id (le plus fiable)
-      const { data: finalBooking } = await supabase
-        .from('bookings').select('*').eq('request_id', reqId).maybeSingle();
-
-      if (finalBooking?.id) {
-        console.log('✅ Réservation trouvée via request_id:', finalBooking.ticket_number);
-        return { found: true, data: finalBooking };
-      }
-
-      // 2. Chercher la demande initiale
-      const { data: request } = await supabase
-        .from('booking_requests').select('*').eq('id', reqId).maybeSingle();
-
-      if (request && (request.payment_status === 'paid' || request.request_status === 'confirmed')) {
-        
-        // ✅ CRÉATION DE SECOURS : Si après 5 tentatives (7.5 sec), la ligne bookings n'existe pas
-        if (attempts >= 5) {
-          console.log('⚠️ Création de secours de la réservation...');
-          
-          const ticketNumber = `TKT-${Date.now().toString().slice(-8)}`;
-          
-          const { data: newBooking, error: insertError } = await supabase
-            .from('bookings')
-            .insert({
-              salon_user_id: request.salon_user_id,
-              request_id: request.id,
-              ticket_number: ticketNumber,
-              client_name: request.client_name,
-              client_phone: request.client_phone,
-              service_name: request.service_name,
-              service_price: request.service_price,
-              net_amount: Math.round(request.service_price * 0.85),
-              barber_id: request.barber_id,
-              barber_name: request.barber_name,
-              booking_date: request.booking_date,
-              booking_time: request.booking_time,
-              note: request.note,
-              status: 'confirmed',
-              payment_status: 'paid',
-              qr_code: '{}',
-            })
-            .select()
-            .single();
-
-          if (!insertError && newBooking) {
-            console.log('✅ Réservation créée de secours:', newBooking.ticket_number);
-            return { found: true, data: newBooking };
-          }
-        }
-
-        // Si on ne peut pas créer (ou si on attend encore), on retourne les données de la demande
-        return {
-          found: true,
-          data: {
-            id: request.id,
-            request_id: request.id,
-            ticket_number: `REQ-${request.id.slice(0, 8).toUpperCase()}`,
-            service_name: request.service_name,
-            service_price: request.service_price,
-            booking_date: request.booking_date,
-            booking_time: request.booking_time,
-            client_name: request.client_name,
-            client_phone: request.client_phone,
-            barber_name: request.barber_name,
-            barber_id: request.barber_id || form.barberId,
-            salon_user_id: request.salon_user_id,
-            status: 'confirmed',
-            is_fallback: true,
-          },
-        };
-      }
-
-      return { found: false };
-    } catch (err) {
-      console.error('❌ Erreur checkBookingStatus:', err);
-      return { found: false };
-    }
-  }, [form.barberId]);
-
-  const saveToHistory = useCallback(async (booking: any, qrData: string) => {
-    try {
-      const deviceId = getDeviceId();
-      const { data: { session } } = await supabase.auth.getSession();
-      const userId = session?.user?.id || null;
-      const ticketNumber = booking.ticket_number || `LC-${Date.now().toString().slice(-8)}`;
-
-      let validRequestId = requestId || booking.request_id || booking.id;
-      if (!validRequestId || validRequestId.length !== 36) {
-        validRequestId = requestId;
-      }
-
-      let validSalonId = settings?.user_id || booking.salon_user_id;
-      if (!validSalonId || validSalonId.length !== 36) {
-        validSalonId = '00000000-0000-0000-0000-000000000000';
-      }
-
-      const validDate = booking.booking_date || new Date().toISOString().split('T')[0];
-      const validTime = booking.booking_time || '12:00';
-
-      const { error } = await supabase
-        .from('booking_history')
-        .upsert({
-          request_id: validRequestId,
-          booking_id: booking.is_fallback ? null : (booking.id?.length === 36 ? booking.id : null),
-          device_id: deviceId,
-          user_id: userId,
-          client_name: booking.client_name || formRef.current.client_name || 'Client',
-          client_phone: booking.client_phone || formRef.current.client_phone || '000000000',
-          salon_user_id: validSalonId,
-          salon_name: settings?.salon_name || 'Mon Salon',
-          salon_slug: settings?.slug || 'salon',
-          service_name: booking.service_name || formRef.current.eventService?.name || 'Service',
-          service_price: booking.service_price || formRef.current.eventService?.price || 0,
-          barber_name: booking.barber_name || null,
-          barber_id: null,
-          booking_date: validDate,
-          booking_time: validTime,
-          ticket_number: ticketNumber,
-          qr_code_data: qrData,
-          payment_status: 'paid',
-        }, { onConflict: 'request_id', ignoreDuplicates: false });
-
-      if (error) {
-        console.error('❌ Erreur détails Supabase :', error.message, error.details, error.hint);
-      } else {
-        console.log('✅ Historique enregistré avec succès');
-      }
-    } catch (err) {
-      console.error('❌ Erreur saveToHistory:', err);
-    }
-  }, [requestId, settings]);
-
-  const showSuccessFor = useCallback(async (booking: any) => {
-    if (hasShownSuccessRef.current) return;
-    hasShownSuccessRef.current = true;
-
-    const ticketNumber = booking.ticket_number || `LC-${Date.now().toString().slice(-8)}`;
-
-    const qrData = JSON.stringify({
-      booking_id: booking.id,
-      ticket_number: ticketNumber,
-      service: booking.service_name || 'Service réservé',
-      date: booking.booking_date || new Date().toISOString().split('T')[0],
-      time: booking.booking_time || '12:00',
-      client: booking.client_name || formRef.current.client_name,
-      price: booking.service_price || 0,
-    });
-
-    const qr = await QRCode.toDataURL(qrData.slice(0, 200), {
-      width: 280, margin: 2, errorCorrectionLevel: 'M',
-      color: { dark: '#000000', light: '#FFFFFF' }
-    }).catch(() => '');
-
-    setQrCodeUrl(qr);
-
-    const enrichedBooking = {
-      ...booking,
-      ticket_number: ticketNumber,
-      salon_name: settings?.salon_name,
-      salon_slug: settings?.slug,
-      salon_user_id: settings?.user_id || booking.salon_user_id,
-      barber_id: booking.barber_id || formRef.current.barberId,
-      barber_name: booking.barber_name || formRef.current.barberName,
-      client_name: booking.client_name || formRef.current.client_name,
-      client_phone: booking.client_phone || formRef.current.client_phone,
-      service_name: booking.service_name || formRef.current.eventService?.name || 'Service réservé',
-      service_price: booking.service_price || formRef.current.eventService?.price || 0,
-      booking_date: booking.booking_date || formRef.current.date || new Date().toISOString().split('T')[0],
-      booking_time: booking.booking_time || formRef.current.time || '12:00',
-    };
-
-    setBookingData(enrichedBooking);
-    await saveToHistory(enrichedBooking, qrData);
-
-    if (enrichedBooking.salon_user_id) {
-      supabase.functions.invoke('send-booking-confirmation', {
-        body: { record: enrichedBooking },
-      }).catch((err) => console.error('Erreur envoi SMS:', err));
-    }
-
-    setStep('success');
-    window.history.replaceState({}, '', window.location.pathname);
-  }, [settings, saveToHistory]);
-
-  useEffect(() => {
-    if (step !== 'waiting' || !requestId) return;
-
-    let attempts = 0;
-    let isCancelled = false;
-
-    const poll = async () => {
-      if (isCancelled || hasShownSuccessRef.current) return;
-      
-      attempts++;
-      setPaymentAttempts(attempts);
-
-      // ✅ On passe le nombre de tentatives à la fonction
-      const result = await checkBookingStatus(requestId, attempts);
-
-      if (result.found && result.data) {
-        if (pollIntervalRef.current) {
-          clearInterval(pollIntervalRef.current);
-          pollIntervalRef.current = null;
-        }
-        await showSuccessFor(result.data);
-        return;
-      }
-
-      if (attempts >= MAX_PAYMENT_ATTEMPTS) {
-        if (pollIntervalRef.current) {
-          clearInterval(pollIntervalRef.current);
-          pollIntervalRef.current = null;
-        }
-        const fallbackBooking = {
-          id: requestId,
-          request_id: requestId,
-          ticket_number: `LC-${Date.now().toString().slice(-8)}`,
-          service_name: formRef.current.eventService?.name || 'Service réservé',
-          service_price: formRef.current.eventService?.price || 0,
-          booking_date: formRef.current.date || new Date().toISOString().split('T')[0],
-          booking_time: formRef.current.time || '12:00',
-          client_name: formRef.current.client_name,
-          client_phone: formRef.current.client_phone,
-          barber_id: formRef.current.barberId,
-          barber_name: formRef.current.barberName,
-          salon_user_id: settings?.user_id,
-          is_fallback: true,
-        };
-        await showSuccessFor(fallbackBooking);
-      }
-    };
-
-    poll();
-    pollIntervalRef.current = setInterval(poll, PAYMENT_POLL_MS);
-
-    return () => {
-      isCancelled = true;
-      if (pollIntervalRef.current) {
-        clearInterval(pollIntervalRef.current);
-        pollIntervalRef.current = null;
-      }
-    };
-  }, [step, requestId, checkBookingStatus, showSuccessFor, settings]);
 
   const todayISO = new Date().toISOString().split('T')[0];
   const maxDateISO = (() => {
@@ -547,7 +453,6 @@ export function BookingPage({ slug }: BookingPageProps) {
           window.location.href = data.checkout_url;
           return;
         }
-        setStep('waiting');
         return;
       }
 
@@ -574,8 +479,7 @@ export function BookingPage({ slug }: BookingPageProps) {
   const resetForm = () => {
     setForm({ client_name: '', client_phone: '', eventService: null, barberId: null, barberName: '', date: '', time: '', note: '', paymentMethod: null });
     setBookingData(null); setStep('form'); setQrCodeUrl(''); setRequestId(null);
-    setSubmitError(''); setErrors({}); setPaymentAttempts(0);
-    hasShownSuccessRef.current = false;
+    setSubmitError(''); setErrors({});
   };
 
   const allSlots = [...new Set([...availableSlots, ...bookedSlots])].sort();
@@ -622,29 +526,13 @@ export function BookingPage({ slug }: BookingPageProps) {
     );
   }
 
-  if (step === 'waiting') {
+  if (step === 'loading') {
     return (
       <div className="min-h-screen bg-zinc-950 flex items-center justify-center p-4">
         <div className="text-center max-w-sm w-full">
           <Loader className="w-12 h-12 text-white mx-auto mb-6 animate-spin" />
-          <h2 className="text-white text-2xl font-bold mb-3">Paiement en attente</h2>
-          <p className="text-zinc-400 text-sm leading-relaxed mb-4">
-            Confirmez le paiement dans l'onglet ouvert.<br />
-            Cette page se met à jour automatiquement.
-          </p>
-          <p className="text-zinc-600 text-xs mb-6">
-            Vérification {paymentAttempts}/{MAX_PAYMENT_ATTEMPTS}
-          </p>
-
-          {submitError && (
-            <div className="bg-red-500/20 border border-red-500 rounded-xl p-4 mb-4 text-red-300 text-sm">
-              {submitError}
-            </div>
-          )}
-
-          <p className="text-zinc-500 text-xs mt-4">
-            Le ticket s'affichera automatiquement dès que le paiement sera confirmé.
-          </p>
+          <h2 className="text-white text-2xl font-bold mb-3">Chargement de votre ticket...</h2>
+          <p className="text-zinc-400 text-sm">Un instant s'il vous plaît</p>
         </div>
       </div>
     );
