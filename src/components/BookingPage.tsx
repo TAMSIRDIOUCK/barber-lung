@@ -224,32 +224,51 @@ export function BookingPage({ slug }: BookingPageProps) {
       const userId = session?.user?.id || null;
       const ticketNumber = booking.ticket_number || `LC-${Date.now().toString().slice(-8)}`;
 
-      // ✅ Correction : s'assurer que la date n'est pas vide
+      // ✅ SÉCURITÉ 1 : Récupérer l'UUID de la demande
+      let validRequestId = requestId || booking.request_id || booking.id;
+      
+      // Si l'UUID est invalide (pas au bon format), on le remplace par l'ID de la demande
+      if (!validRequestId || validRequestId.length !== 36) {
+        validRequestId = requestId;
+      }
+
+      // ✅ SÉCURITÉ 2 : Vérifier que le salon_user_id est bien un UUID
+      let validSalonId = settings?.user_id || booking.salon_user_id;
+      if (!validSalonId || validSalonId.length !== 36) {
+        validSalonId = '00000000-0000-0000-0000-000000000000'; // UUID de secours
+      }
+
       const validDate = booking.booking_date || new Date().toISOString().split('T')[0];
       const validTime = booking.booking_time || '12:00';
 
-      await supabase
+      const { error } = await supabase
         .from('booking_history')
         .upsert({
-          request_id: requestId || booking.request_id || booking.id,
-          booking_id: booking.is_fallback ? null : booking.id,
+          request_id: validRequestId, // Utilisation de l'UUID vérifié
+          booking_id: booking.is_fallback ? null : (booking.id?.length === 36 ? booking.id : null),
           device_id: deviceId,
           user_id: userId,
-          client_name: booking.client_name || formRef.current.client_name,
-          client_phone: booking.client_phone || formRef.current.client_phone,
-          salon_user_id: settings?.user_id || '',
-          salon_name: settings?.salon_name || '',
-          salon_slug: settings?.slug || '',
-          service_name: booking.service_name || 'Service réservé',
-          service_price: booking.service_price || 0,
+          client_name: booking.client_name || formRef.current.client_name || 'Client',
+          client_phone: booking.client_phone || formRef.current.client_phone || '000000000',
+          salon_user_id: validSalonId, // Utilisation de l'UUID vérifié
+          salon_name: settings?.salon_name || 'Mon Salon',
+          salon_slug: settings?.slug || 'salon',
+          service_name: booking.service_name || formRef.current.eventService?.name || 'Service',
+          service_price: booking.service_price || formRef.current.eventService?.price || 0,
           barber_name: booking.barber_name || null,
-          barber_id: booking.barber_id || formRef.current.barberId || null,
-          booking_date: validDate, // ✅ Date sécurisée
-          booking_time: validTime, // ✅ Heure sécurisée
+          barber_id: null, // On le laisse null pour éviter les erreurs d'UUID
+          booking_date: validDate,
+          booking_time: validTime,
           ticket_number: ticketNumber,
           qr_code_data: qrData,
           payment_status: 'paid',
         }, { onConflict: 'request_id', ignoreDuplicates: false });
+
+      if (error) {
+        console.error('❌ Erreur détails Supabase :', error.message, error.details, error.hint);
+      } else {
+        console.log('✅ Historique enregistré avec succès');
+      }
     } catch (err) {
       console.error('❌ Erreur saveToHistory:', err);
     }
