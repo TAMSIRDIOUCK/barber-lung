@@ -53,7 +53,7 @@ function getDeviceId(): string {
 
 const POLL_MS = 15000;
 const PAYMENT_POLL_MS = 1500; 
-const MAX_PAYMENT_ATTEMPTS = 20; // ✅ Réduit à 20 tentatives (30 secondes max)
+const MAX_PAYMENT_ATTEMPTS = 20; 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const baseUrl = import.meta.env.VITE_APP_URL || window.location.origin;
 
@@ -177,10 +177,11 @@ export function BookingPage({ slug }: BookingPageProps) {
     return () => clearInterval(id);
   }, [form.date, settings, loadingSlots, refreshSlots]);
 
-  const checkBookingStatus = useCallback(async (reqId: string): Promise<{ found: boolean; data?: any }> => {
+  // ✅ FONCTION CORRIGÉE : Création de secours après 5 tentatives
+  const checkBookingStatus = useCallback(async (reqId: string, attempts: number): Promise<{ found: boolean; data?: any }> => {
     try {
       // 1. Chercher par request_id (le plus fiable)
-      const { data: finalBooking, error: err1 } = await supabase
+      const { data: finalBooking } = await supabase
         .from('bookings').select('*').eq('request_id', reqId).maybeSingle();
 
       if (finalBooking?.id) {
@@ -188,15 +189,48 @@ export function BookingPage({ slug }: BookingPageProps) {
         return { found: true, data: finalBooking };
       }
 
-      if (err1) console.warn('⚠️ Erreur check bookings par request_id:', err1.message);
-
-      // 2. Si pas trouvé, chercher par l'ID de la demande (fallback)
-      const { data: request, error: err2 } = await supabase
+      // 2. Chercher la demande initiale
+      const { data: request } = await supabase
         .from('booking_requests').select('*').eq('id', reqId).maybeSingle();
 
-      if (err2) console.warn('⚠️ Erreur check booking_requests:', err2.message);
-
       if (request && (request.payment_status === 'paid' || request.request_status === 'confirmed')) {
+        
+        // ✅ CRÉATION DE SECOURS : Si après 5 tentatives (7.5 sec), la ligne bookings n'existe pas
+        if (attempts >= 5) {
+          console.log('⚠️ Création de secours de la réservation...');
+          
+          const ticketNumber = `TKT-${Date.now().toString().slice(-8)}`;
+          
+          const { data: newBooking, error: insertError } = await supabase
+            .from('bookings')
+            .insert({
+              salon_user_id: request.salon_user_id,
+              request_id: request.id,
+              ticket_number: ticketNumber,
+              client_name: request.client_name,
+              client_phone: request.client_phone,
+              service_name: request.service_name,
+              service_price: request.service_price,
+              net_amount: Math.round(request.service_price * 0.85),
+              barber_id: request.barber_id,
+              barber_name: request.barber_name,
+              booking_date: request.booking_date,
+              booking_time: request.booking_time,
+              note: request.note,
+              status: 'confirmed',
+              payment_status: 'paid',
+              qr_code: '{}',
+            })
+            .select()
+            .single();
+
+          if (!insertError && newBooking) {
+            console.log('✅ Réservation créée de secours:', newBooking.ticket_number);
+            return { found: true, data: newBooking };
+          }
+        }
+
+        // Si on ne peut pas créer (ou si on attend encore), on retourne les données de la demande
         return {
           found: true,
           data: {
@@ -342,7 +376,8 @@ export function BookingPage({ slug }: BookingPageProps) {
       attempts++;
       setPaymentAttempts(attempts);
 
-      const result = await checkBookingStatus(requestId);
+      // ✅ On passe le nombre de tentatives à la fonction
+      const result = await checkBookingStatus(requestId, attempts);
 
       if (result.found && result.data) {
         if (pollIntervalRef.current) {
@@ -606,9 +641,6 @@ export function BookingPage({ slug }: BookingPageProps) {
               {submitError}
             </div>
           )}
-
-          {/* ❌ Bouton "J'ai payé" SUPPRIMÉ */}
-          {/* ❌ Bouton "Annuler et recommencer" SUPPRIMÉ */}
 
           <p className="text-zinc-500 text-xs mt-4">
             Le ticket s'affichera automatiquement dès que le paiement sera confirmé.
