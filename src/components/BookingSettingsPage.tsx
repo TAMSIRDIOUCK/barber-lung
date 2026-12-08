@@ -179,6 +179,7 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
   const [welcomeMsg, setWelcomeMsg] = useState('');
   const [isActive, setIsActive] = useState(true);
   const [slugError, setSlugError] = useState('');
+  const [salonPhoneError, setSalonPhoneError] = useState(''); // ✅ NOUVEAU : erreur du téléphone
   const [bookingInterval, setBookingInterval] = useState(90);
   const [advanceDays, setAdvanceDays] = useState(30);
   const [defaultPayoutMode, setDefaultPayoutMode] = useState(PAYOUT_MODES[0].value);
@@ -539,13 +540,23 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
     }
   };
 
+  // ✅ FONCTION handleSave MODIFIÉE : validation du téléphone obligatoire
   const handleSave = async () => {
     setSlugError('');
+    setSalonPhoneError('');
 
     const cleanSlug = slug.trim().toLowerCase().replace(/[^a-z0-9-]/g, '-');
     if (!cleanSlug) {
       setSlugError('Le slug ne peut pas être vide');
       alert('⚠️ Le slug ne peut pas être vide');
+      return;
+    }
+
+    // ✅ VALIDATION DU NUMÉRO DE TÉLÉPHONE DU SALON (OBLIGATOIRE)
+    const cleanSalonPhone = salonPhone.replace(/\D/g, '');
+    if (!cleanSalonPhone || cleanSalonPhone.length < 9) {
+      setSalonPhoneError('Le numéro de téléphone du salon est obligatoire (9 chiffres sans indicatif).');
+      alert('⚠️ Le numéro de téléphone du salon est obligatoire. Il recevra un SMS à chaque réservation confirmée.');
       return;
     }
 
@@ -574,7 +585,7 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
         booking_type: 'event',
         default_payout_mode: defaultPayoutMode,
         default_payout_account: defaultPayoutAccount.replace(/\D/g, ''),
-        salon_phone: salonPhone.replace(/\D/g, ''),
+        salon_phone: cleanSalonPhone, // ✅ Numéro obligatoire
         updated_at: new Date().toISOString(),
       };
 
@@ -825,20 +836,34 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
               />
             </div>
 
+            {/* ✅ CHAMP TÉLÉPHONE MODIFIÉ AVEC VALIDATION OBLIGATOIRE */}
             <div>
               <label className="text-zinc-400 text-xs block mb-1">
-                Téléphone du salon (pour recevoir vos SMS de réservation)
+                Téléphone du salon <span className="text-red-400">*</span> (obligatoire pour recevoir les SMS de réservation)
               </label>
               <input
                 type="tel"
                 inputMode="numeric"
                 value={salonPhone}
-                onChange={(e) => setSalonPhone(e.target.value.replace(/\D/g, ''))}
+                onChange={(e) => {
+                  setSalonPhone(e.target.value.replace(/\D/g, ''));
+                  if (salonPhoneError) setSalonPhoneError('');
+                }}
                 placeholder="771234567"
-                className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-3 py-2.5 text-white text-sm focus:outline-none focus:border-white"
+                className={`w-full bg-zinc-800 border rounded-xl px-3 py-2.5 text-white text-sm focus:outline-none transition ${
+                  salonPhoneError
+                    ? 'border-red-500 focus:border-red-400'
+                    : 'border-zinc-700 focus:border-white'
+                }`}
               />
+              {salonPhoneError && (
+                <p className="text-red-400 text-xs mt-1 flex items-center gap-1">
+                  <AlertTriangle className="w-3 h-3 shrink-0" />
+                  {salonPhoneError}
+                </p>
+              )}
               <p className="text-zinc-500 text-[11px] mt-1">
-                Sans indicatif pays (221) — c'est le numéro qui recevra un SMS à chaque nouvelle réservation.
+                Sans indicatif pays (221). Ce numéro est <strong>obligatoire</strong> : il recevra un SMS à chaque réservation confirmée.
               </p>
             </div>
           </div>
