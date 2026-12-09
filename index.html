@@ -3,13 +3,21 @@
   <head>
     <meta charset="UTF-8" />
 
-    <!-- ✅ Vérification Google Search Console -->
+    <!-- ✅ Vérification Google Search Console (méthode balise meta) -->
     <meta name="google-site-verification" content="ROmFiYwR6_GVXdCvSV67liZHNmqhFsQvOUCs-Hv0NyE" />
 
-    <!-- 🖼️ Favicon & icônes -->
-    <link rel="icon" type="image/png" href="/logo.png" />
+    <!-- ✅ Vérification Google Search Console (méthode fichier HTML) -->
+    <meta name="google-site-verification" content="google4451a6912b60d88e" />
+
+    <!-- 🖼️ Favicon & icônes (Optimisé pour Google) -->
+    <!-- L'icône principale pour les navigateurs modernes et Google -->
+    <link rel="icon" type="image/png" sizes="192x192" href="/logo.png" />
+    <!-- Icône pour les anciens navigateurs -->
     <link rel="icon" type="image/x-icon" href="/favicon.ico" />
-    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <!-- Icône pour les appareils Apple (iPhone, iPad) -->
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <!-- Icône alternative demandée par Google -->
+    <link rel="shortcut icon" href="/logo.png" type="image/png" />
 
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#10b981" />
@@ -28,7 +36,8 @@
     <meta property="og:description" content="Réservez votre coupe en ligne ." />
     <meta property="og:url" content="https://lecoupe.store/" />
     <meta property="og:image" content="https://lecoupe.store/logo.png" />
-    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:image" content="https://lecoupe.store/logo.png" />
 
     <!-- 🧭 Données structurées : nom du site dans Google -->
     <script type="application/ld+json">
@@ -37,7 +46,8 @@
       "@type": "WebSite",
       "name": "LE COUPE",
       "alternateName": ["LE COUPE", "lecoupe.store"],
-      "url": "https://lecoupe.store/"
+      "url": "https://lecoupe.store/",
+      "logo": "https://lecoupe.store/logo.png"
     }
     </script>
 
