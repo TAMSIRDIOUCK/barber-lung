@@ -10,7 +10,13 @@ import QRCode from 'qrcode';
 
 interface OpeningHour { open: string; close: string; closed: boolean; }
 interface EventService { id: string; name: string; price: number; description?: string; }
-interface Barber { id: string; name: string; photo: string; user_id: string; }
+interface Barber {
+  id: string;
+  name: string;
+  photo: string;
+  user_id: string;
+  opening_hours: Record<string, OpeningHour> | null;
+}
 interface SalonSettings {
   id: string; slug: string; salon_name: string; welcome_message: string;
   logo_url: string | null; primary_color: string;
@@ -24,6 +30,8 @@ interface BookingForm {
   paymentMethod: 'wave' | 'orange_money' | null;
 }
 interface BookingPageProps { slug: string; }
+
+const DAY_NAMES = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
 
 function normalizeTime(time: string): string { return time.slice(0, 5); }
 
@@ -49,6 +57,17 @@ function getDeviceId(): string {
     localStorage.setItem('device_id', deviceId);
   }
   return deviceId;
+}
+
+function getHoursForDay(
+  barber: Barber | null,
+  salonHours: Record<string, OpeningHour>,
+  dateISO: string
+): OpeningHour | null {
+  if (!dateISO) return null;
+  const dayIndex = new Date(dateISO + 'T00:00:00').getDay();
+  const dayKey = DAY_NAMES[dayIndex];
+  return barber?.opening_hours?.[dayKey] ?? salonHours[dayKey] ?? null;
 }
 
 const POLL_MS = 15000;
@@ -105,7 +124,9 @@ export function BookingPage({ slug }: BookingPageProps) {
           setSubscription(sub);
 
           const { data: bb } = await supabase
-            .from('barbers').select('id, name, photo, user_id').eq('user_id', data.user_id);
+            .from('barbers')
+            .select('id, name, photo, user_id, opening_hours')
+            .eq('user_id', data.user_id);
           if (bb?.length) setBarbers(bb);
         }
       } catch (err) {
@@ -118,7 +139,6 @@ export function BookingPage({ slug }: BookingPageProps) {
     load();
   }, [slug]);
 
-  // ✅ NOUVEAU : Dès qu'il y a un request_id dans l'URL, on charge et affiche le ticket IMMÉDIATEMENT
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const resumeReq = params.get('request_id');
@@ -128,7 +148,6 @@ export function BookingPage({ slug }: BookingPageProps) {
     setStep('loading');
 
     const loadTicketImmediately = async () => {
-      // 1. Chercher d'abord dans bookings (si le webhook a été rapide)
       const { data: finalBooking } = await supabase
         .from('bookings').select('*').eq('request_id', resumeReq).maybeSingle();
 
@@ -137,12 +156,10 @@ export function BookingPage({ slug }: BookingPageProps) {
         return;
       }
 
-      // 2. Sinon, utiliser les données de booking_requests (qui existent forcément)
       const { data: request } = await supabase
         .from('booking_requests').select('*').eq('id', resumeReq).maybeSingle();
 
       if (request) {
-        // On affiche le ticket avec les données de la demande
         await showTicket({
           id: request.id,
           request_id: request.id,
@@ -159,23 +176,20 @@ export function BookingPage({ slug }: BookingPageProps) {
           is_fallback: true,
         });
 
-        // ✅ On lance la création de secours en arrière-plan (sans bloquer l'affichage)
         createBookingInBackground(request);
         return;
       }
 
-      // Si vraiment rien n'est trouvé, on reste sur le formulaire
       setStep('form');
     };
 
     loadTicketImmediately();
   }, []);
 
-  // ✅ Créer la réservation en arrière-plan (pour le salon)
   const createBookingInBackground = async (request: any) => {
     try {
       const ticketNumber = `TKT-${Date.now().toString().slice(-8)}`;
-      
+
       const { data: newBooking, error } = await supabase
         .from('bookings')
         .insert({
@@ -200,15 +214,8 @@ export function BookingPage({ slug }: BookingPageProps) {
         .single();
 
       if (error) {
-        // Si la ligne existe déjà (le webhook a été plus rapide), on ignore
-        if (error.code === '23505') {
-          console.log('La réservation existe déjà (créée par le webhook)');
-        } else {
-          console.error('Erreur création background:', error);
-        }
+        if (error.code !== '23505') console.error('Erreur création background:', error);
       } else {
-        console.log('✅ Réservation créée en arrière-plan:', newBooking.ticket_number);
-        // Envoyer le SMS une fois la ligne créée
         supabase.functions.invoke('send-booking-confirmation', {
           body: { record: newBooking },
         }).catch((err) => console.error('Erreur SMS:', err));
@@ -218,7 +225,6 @@ export function BookingPage({ slug }: BookingPageProps) {
     }
   };
 
-  // ✅ Afficher le ticket avec le QR Code (instantanément)
   const showTicket = async (booking: any) => {
     const ticketNumber = booking.ticket_number || `LC-${Date.now().toString().slice(-8)}`;
 
@@ -245,9 +251,7 @@ export function BookingPage({ slug }: BookingPageProps) {
       salon_name: settings?.salon_name || 'Mon Salon',
     });
 
-    // Sauvegarder dans l'historique (en arrière-plan)
     saveToHistory(booking, qrData);
-
     setStep('success');
     window.history.replaceState({}, '', window.location.pathname);
   };
@@ -285,20 +289,26 @@ export function BookingPage({ slug }: BookingPageProps) {
     }
   };
 
+  const availableBarbers = barbers.filter(b => {
+    if (!form.date) return true;
+    const hours = getHoursForDay(b, settings?.opening_hours || {}, form.date);
+    return hours && !hours.closed;
+  });
+
+  const selectedBarber = barbers.find(b => b.id === form.barberId) || null;
+
   const refreshSlots = useCallback(async (silent = false) => {
     if (!form.date || !settings) return;
     if (!silent) setLoadingSlots(true);
     try {
-      const day = new Date(form.date + 'T00:00:00').getDay();
-      const dayNames = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
-      const hours = settings.opening_hours[dayNames[day]];
+      const hours = getHoursForDay(selectedBarber, settings.opening_hours, form.date);
       if (!hours || hours.closed) {
         setAvailableSlots([]); setBookedSlots([]); return;
       }
+
       const allSlots = generateTimeSlots(hours.open, hours.close, settings.booking_interval_minutes || 90, 60);
 
       let taken: string[] = [];
-
       if (form.barberId) {
         const { data: bkgs, error } = await supabase
           .from('bookings')
@@ -319,9 +329,19 @@ export function BookingPage({ slug }: BookingPageProps) {
       }
     } catch (err) { console.error(err); }
     finally { if (!silent) setLoadingSlots(false); }
-  }, [form.date, settings, form.time, form.barberId]);
+  }, [form.date, settings, form.time, form.barberId, selectedBarber]);
 
   useEffect(() => { refreshSlots(); }, [refreshSlots]);
+
+  useEffect(() => {
+    if (!form.date || !form.barberId) return;
+    const barber = barbers.find(b => b.id === form.barberId);
+    if (!barber) return;
+    const hours = getHoursForDay(barber, settings?.opening_hours || {}, form.date);
+    if (!hours || hours.closed) {
+      setForm(prev => ({ ...prev, barberId: null, barberName: '', time: '' }));
+    }
+  }, [form.date, form.barberId, barbers, settings]);
 
   useEffect(() => {
     const id = setInterval(() => {
@@ -520,7 +540,6 @@ export function BookingPage({ slug }: BookingPageProps) {
           <p className="text-zinc-400 text-sm leading-relaxed">
             Les réservations en ligne de <strong className="text-white">{settings.salon_name}</strong> sont temporairement désactivées.
           </p>
-          <p className="text-zinc-600 text-xs mt-1">Contactez le salon directement pour réserver.</p>
         </div>
       </div>
     );
@@ -542,43 +561,35 @@ export function BookingPage({ slug }: BookingPageProps) {
     const dateFmt = new Date(bookingData.booking_date).toLocaleDateString('fr-FR', {
       weekday: 'long', day: 'numeric', month: 'long', year: 'numeric'
     });
-
     const netAmount = bookingData.net_amount ?? Math.round(bookingData.service_price * 0.85);
 
     return (
       <div className="min-h-screen bg-zinc-950 flex items-center justify-center p-3 sm:p-4">
         <div className="max-w-sm w-full">
           <div className="bg-white rounded-2xl overflow-hidden shadow-2xl">
-            <div className="bg-black text-white text-center py-5 sm:py-6 px-4">
-              <div className="text-xl sm:text-2xl font-black tracking-widest">LE COUPE</div>
-              <div className="text-[10px] sm:text-xs text-zinc-400 tracking-widest mt-1 break-words">
-                {bookingData.salon_name}
-              </div>
-              <div className="inline-block mt-3 border-2 border-white px-3 sm:px-4 py-1.5 sm:py-2 text-base sm:text-lg font-black tracking-widest">
+            <div className="bg-black text-white text-center py-5 px-4">
+              <div className="text-xl font-black tracking-widest">LE COUPE</div>
+              <div className="text-[10px] text-zinc-400 tracking-widest mt-1 break-words">{bookingData.salon_name}</div>
+              <div className="inline-block mt-3 border-2 border-white px-3 py-1.5 text-base font-black tracking-widest">
                 {bookingData.ticket_number}
               </div>
             </div>
-            <div className="px-4 sm:px-6 py-4 sm:py-5 space-y-4">
-              <div className="bg-green-50 border border-green-200 rounded-xl p-3 sm:p-4 text-center">
-                <p className="text-green-700 text-base sm:text-lg font-semibold mb-1">✅ Paiement confirmé</p>
-                <p className="text-green-600 text-xs sm:text-sm">Votre réservation est validée automatiquement</p>
+            <div className="px-4 py-4 space-y-4">
+              <div className="bg-green-50 border border-green-200 rounded-xl p-3 text-center">
+                <p className="text-green-700 text-base font-semibold mb-1">✅ Paiement confirmé</p>
+                <p className="text-green-600 text-xs">Votre réservation est validée automatiquement</p>
               </div>
 
               {qrCodeUrl && (
-                <div className="bg-white rounded-xl p-3 sm:p-4 text-center border-2 border-blue-300 shadow-lg">
+                <div className="bg-white rounded-xl p-3 text-center border-2 border-blue-300 shadow-lg">
                   <div className="flex items-center justify-center gap-2 mb-2">
                     <QrCode className="w-5 h-5 text-blue-600" />
-                    <p className="text-[10px] sm:text-xs font-semibold text-blue-600">QR Code à présenter au salon (faites une capture)</p>
+                    <p className="text-[10px] font-semibold text-blue-600">QR Code à présenter au salon</p>
                   </div>
-                  <img
-                    src={qrCodeUrl}
-                    alt="QR Code"
-                    className="w-40 h-40 sm:w-48 sm:h-48 mx-auto border-2 border-blue-300 rounded-lg"
-                  />
-
+                  <img src={qrCodeUrl} alt="QR Code" className="w-40 h-40 mx-auto border-2 border-blue-300 rounded-lg" />
                   <div className="mt-3 bg-zinc-50 border border-zinc-200 rounded-lg py-2 px-2">
-                    <p className="text-[10px] text-zinc-500 uppercase tracking-wide">Montant reçu par le salon</p>
-                    <p className="text-black font-black text-lg sm:text-xl break-words">{formatCFA(netAmount)}</p>
+                    <p className="text-[10px] text-zinc-500 uppercase">Montant reçu par le salon</p>
+                    <p className="text-black font-black text-lg break-words">{formatCFA(netAmount)}</p>
                     <p className="text-zinc-400 text-[10px]">(après 15% de frais de service)</p>
                   </div>
                 </div>
@@ -601,12 +612,12 @@ export function BookingPage({ slug }: BookingPageProps) {
 
               <hr className="border-dashed border-zinc-300" />
 
-              <div className="grid grid-cols-2 gap-3 sm:gap-4">
-                <div className="min-w-0">
+              <div className="grid grid-cols-2 gap-3">
+                <div>
                   <p className="text-[10px] tracking-widest text-zinc-500 uppercase">Date</p>
                   <p className="font-bold text-sm break-words">{dateFmt}</p>
                 </div>
-                <div className="min-w-0">
+                <div>
                   <p className="text-[10px] tracking-widest text-zinc-500 uppercase">Heure</p>
                   <p className="font-bold text-sm">{bookingData.booking_time}</p>
                 </div>
@@ -621,21 +632,21 @@ export function BookingPage({ slug }: BookingPageProps) {
               <button
                 onClick={downloadQR}
                 disabled={!qrCodeUrl}
-                className="w-full bg-black text-white py-3 rounded-xl font-semibold text-sm hover:bg-zinc-800 transition disabled:opacity-50 flex items-center justify-center gap-2"
+                className="w-full bg-black text-white py-3 rounded-xl font-semibold text-sm flex items-center justify-center gap-2"
               >
                 <Download className="w-4 h-4" /> Télécharger le QR Code
               </button>
 
               <button
                 onClick={() => { window.location.href = '/'; }}
-                className="w-full border-2 border-black text-black py-3 rounded-xl font-semibold text-sm hover:bg-black hover:text-white transition flex items-center justify-center gap-2"
+                className="w-full border-2 border-black text-black py-3 rounded-xl font-semibold text-sm flex items-center justify-center gap-2"
               >
                 <Home className="w-4 h-4" /> Retour à l'accueil
               </button>
 
               <button
                 onClick={resetForm}
-                className="w-full border-2 border-zinc-300 text-zinc-500 py-3 rounded-xl font-semibold text-sm hover:bg-zinc-100 transition"
+                className="w-full border-2 border-zinc-300 text-zinc-500 py-3 rounded-xl font-semibold text-sm"
               >
                 Faire une autre réservation
               </button>
@@ -693,39 +704,6 @@ export function BookingPage({ slug }: BookingPageProps) {
               {errors.eventService && <p className="text-red-400 text-xs mt-1">{errors.eventService}</p>}
             </div>
 
-            {barbers.length > 0 && (
-              <div>
-                <label className="text-white text-sm font-semibold mb-2 flex items-center gap-2">
-                  <User className="w-4 h-4" /> Choisissez votre coiffeur
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  {barbers.map((b) => (
-                    <button
-                      key={b.id}
-                      onClick={() => setForm(prev => ({ ...prev, barberId: b.id, barberName: b.name }))}
-                      className={`flex items-center gap-2 p-3 rounded-xl border-2 transition ${
-                        form.barberId === b.id
-                          ? 'border-white bg-zinc-800'
-                          : 'border-zinc-700 bg-zinc-900 hover:border-zinc-500'
-                      }`}
-                    >
-                      <div className="w-10 h-10 rounded-full bg-zinc-700 overflow-hidden flex-shrink-0">
-                        {b.photo ? (
-                          <img src={b.photo} alt={b.name} className="w-full h-full object-cover" />
-                        ) : (
-                          <div className="w-full h-full flex items-center justify-center">
-                            <User className="w-5 h-5 text-zinc-500" />
-                          </div>
-                        )}
-                      </div>
-                      <p className="text-white text-xs font-semibold text-left break-words">{b.name}</p>
-                    </button>
-                  ))}
-                </div>
-                {errors.barberId && <p className="text-red-400 text-xs mt-1">{errors.barberId}</p>}
-              </div>
-            )}
-
             <div>
               <label className="text-white text-sm font-semibold mb-2 flex items-center gap-2">
                 <Calendar className="w-4 h-4" /> Date
@@ -740,6 +718,46 @@ export function BookingPage({ slug }: BookingPageProps) {
               />
               {errors.date && <p className="text-red-400 text-xs mt-1">{errors.date}</p>}
             </div>
+
+            {barbers.length > 0 && (
+              <div>
+                <label className="text-white text-sm font-semibold mb-2 flex items-center gap-2">
+                  <User className="w-4 h-4" /> Choisissez votre coiffeur
+                </label>
+                {availableBarbers.length === 0 ? (
+                  <div className="bg-yellow-500/10 border border-yellow-500/40 rounded-xl p-4 text-center">
+                    <XCircle className="w-6 h-6 text-yellow-400 mx-auto mb-2" />
+                    <p className="text-yellow-300 text-sm">Aucun coiffeur disponible à cette date.</p>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-2 gap-2">
+                    {availableBarbers.map((b) => (
+                      <button
+                        key={b.id}
+                        onClick={() => setForm(prev => ({ ...prev, barberId: b.id, barberName: b.name, time: '' }))}
+                        className={`flex items-center gap-2 p-3 rounded-xl border-2 transition ${
+                          form.barberId === b.id
+                            ? 'border-white bg-zinc-800'
+                            : 'border-zinc-700 bg-zinc-900 hover:border-zinc-500'
+                        }`}
+                      >
+                        <div className="w-10 h-10 rounded-full bg-zinc-700 overflow-hidden flex-shrink-0">
+                          {b.photo ? (
+                            <img src={b.photo} alt={b.name} className="w-full h-full object-cover" />
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center">
+                              <User className="w-5 h-5 text-zinc-500" />
+                            </div>
+                          )}
+                        </div>
+                        <p className="text-white text-xs font-semibold text-left break-words">{b.name}</p>
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {errors.barberId && <p className="text-red-400 text-xs mt-1">{errors.barberId}</p>}
+              </div>
+            )}
 
             {form.date && form.barberId && (
               <div>
@@ -802,7 +820,7 @@ export function BookingPage({ slug }: BookingPageProps) {
                   placeholder="Nom complet"
                   value={form.client_name}
                   onChange={(e) => setForm(prev => ({ ...prev, client_name: e.target.value }))}
-                  className="w-full bg-zinc-900 border-2 border-zinc-700 text-white rounded-xl px-4 py-3 focus:outline-none focus:border-white transition placeholder:text-zinc-600"
+                  className="w-full bg-zinc-900 border-2 border-zinc-700 text-white rounded-xl px-4 py-3 focus:outline-none focus:border-white placeholder:text-zinc-600"
                 />
                 {errors.client_name && <p className="text-red-400 text-xs">{errors.client_name}</p>}
                 <input
@@ -810,7 +828,7 @@ export function BookingPage({ slug }: BookingPageProps) {
                   placeholder="Téléphone (ex: 77 000 00 00)"
                   value={form.client_phone}
                   onChange={(e) => setForm(prev => ({ ...prev, client_phone: e.target.value }))}
-                  className="w-full bg-zinc-900 border-2 border-zinc-700 text-white rounded-xl px-4 py-3 focus:outline-none focus:border-white transition placeholder:text-zinc-600"
+                  className="w-full bg-zinc-900 border-2 border-zinc-700 text-white rounded-xl px-4 py-3 focus:outline-none focus:border-white placeholder:text-zinc-600"
                 />
                 {errors.client_phone && <p className="text-red-400 text-xs">{errors.client_phone}</p>}
                 <textarea
@@ -818,15 +836,13 @@ export function BookingPage({ slug }: BookingPageProps) {
                   value={form.note}
                   onChange={(e) => setForm(prev => ({ ...prev, note: e.target.value }))}
                   rows={2}
-                  className="w-full bg-zinc-900 border-2 border-zinc-700 text-white rounded-xl px-4 py-3 focus:outline-none focus:border-white transition placeholder:text-zinc-600 resize-none"
+                  className="w-full bg-zinc-900 border-2 border-zinc-700 text-white rounded-xl px-4 py-3 focus:outline-none focus:border-white placeholder:text-zinc-600 resize-none"
                 />
               </div>
             </div>
 
             {submitError && (
-              <div className="bg-red-500/20 border border-red-500 rounded-xl p-4 text-red-300 text-sm">
-                {submitError}
-              </div>
+              <div className="bg-red-500/20 border border-red-500 rounded-xl p-4 text-red-300 text-sm">{submitError}</div>
             )}
 
             <button
@@ -884,9 +900,7 @@ export function BookingPage({ slug }: BookingPageProps) {
             </div>
 
             {submitError && (
-              <div className="bg-red-500/20 border border-red-500 rounded-xl p-4 text-red-300 text-sm">
-                {submitError}
-              </div>
+              <div className="bg-red-500/20 border border-red-500 rounded-xl p-4 text-red-300 text-sm">{submitError}</div>
             )}
 
             <div className="bg-zinc-900 border-2 border-zinc-700 rounded-xl p-4 flex items-center justify-between gap-3">
@@ -897,12 +911,10 @@ export function BookingPage({ slug }: BookingPageProps) {
             <button
               onClick={handlePay}
               disabled={submitting || !form.paymentMethod}
-              className="w-full bg-white text-black font-bold py-4 rounded-xl text-base hover:bg-zinc-200 transition disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+              className="w-full bg-white text-black font-bold py-4 rounded-xl text-base hover:bg-zinc-200 transition disabled:opacity-30 disabled:flex items-center justify-center gap-2"
             >
               {submitting ? (
-                <>
-                  <Loader className="w-4 h-4 animate-spin" /> Traitement...
-                </>
+                <><Loader className="w-4 h-4 animate-spin" /> Traitement...</>
               ) : (
                 <>Payer {formatCFA(form.eventService.price)}</>
               )}
