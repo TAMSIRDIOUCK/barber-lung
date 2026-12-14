@@ -3,7 +3,7 @@ import { useState, useEffect, useRef, useMemo } from 'react';
 import {
   Link2, Check, Copy, User, Phone, Calendar,
   Settings, ToggleLeft, ToggleRight, RefreshCw, Scissors,
-  ExternalLink, X, ChevronLeft, ChevronRight,
+  ExternalLink, X, ChevronLeft,
   Plus, Trash2, AlertTriangle, CheckCircle2, Eye, EyeOff,
   Wallet, Clock, ArrowDownToLine, Lock, XCircle, RotateCcw
 } from 'lucide-react';
@@ -13,13 +13,6 @@ import QRCode from 'qrcode';
 
 interface EventService { id: string; name: string; price: number; }
 interface OpeningHour { open: string; close: string; closed: boolean; }
-interface Barber {
-  id: string;
-  name: string;
-  photo: string | null;
-  user_id: string;
-  opening_hours: Record<string, OpeningHour> | null;
-}
 
 interface BookingSettings {
   id: string;
@@ -139,29 +132,17 @@ const DAYS = [
 ];
 
 const SCANNER_ID = 'qr-scanner-container';
+
 const NET_FEE_RATE = 0.15;
 
-const DEFAULT_HOURS: Record<string, OpeningHour> = {
-  lundi: { open: '09:00', close: '18:00', closed: false },
-  mardi: { open: '09:00', close: '18:00', closed: false },
-  mercredi: { open: '09:00', close: '18:00', closed: false },
-  jeudi: { open: '09:00', close: '18:00', closed: false },
-  vendredi: { open: '09:00', close: '18:00', closed: false },
-  samedi: { open: '09:00', close: '17:00', closed: false },
-  dimanche: { open: '09:00', close: '12:00', closed: true },
-};
-
 export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
-  const [view, setView] = useState<'home' | 'settings' | 'barber-hours'>('home');
-  const [selectedBarber, setSelectedBarber] = useState<Barber | null>(null);
+  const [view, setView] = useState<'home' | 'settings'>('home');
 
   const [settings, setSettings] = useState<BookingSettings | null>(null);
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [payoutRequests, setPayoutRequests] = useState<PayoutRequest[]>([]);
-  const [barbers, setBarbers] = useState<Barber[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [savingBarber, setSavingBarber] = useState(false);
   const [copied, setCopied] = useState(false);
   const [filter, setFilter] = useState<'all' | 'confirmed' | 'done' | 'cancelled'>('all');
   const [scanning, setScanning] = useState(false);
@@ -184,22 +165,29 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
 
   const [eventServices, setEventServices] = useState<EventService[]>([]);
   const [newEventService, setNewEventService] = useState({ name: '', price: '' });
-  const [openingHours, setOpeningHours] = useState<Record<string, OpeningHour>>(DEFAULT_HOURS);
+  const [openingHours, setOpeningHours] = useState<Record<string, OpeningHour>>({
+    lundi: { open: '09:00', close: '18:00', closed: false },
+    mardi: { open: '09:00', close: '18:00', closed: false },
+    mercredi: { open: '09:00', close: '18:00', closed: false },
+    jeudi: { open: '09:00', close: '18:00', closed: false },
+    vendredi: { open: '09:00', close: '18:00', closed: false },
+    samedi: { open: '09:00', close: '17:00', closed: false },
+    dimanche: { open: '09:00', close: '12:00', closed: true },
+  });
   const [slug, setSlug] = useState('');
   const [salonName, setSalonName] = useState('');
   const [welcomeMsg, setWelcomeMsg] = useState('');
   const [isActive, setIsActive] = useState(true);
   const [slugError, setSlugError] = useState('');
-  const [salonPhoneError, setSalonPhoneError] = useState('');
+  const [salonPhoneError, setSalonPhoneError] = useState(''); // ✅ NOUVEAU : erreur du téléphone
   const [bookingInterval, setBookingInterval] = useState(90);
   const [advanceDays, setAdvanceDays] = useState(30);
   const [defaultPayoutMode, setDefaultPayoutMode] = useState(PAYOUT_MODES[0].value);
   const [defaultPayoutAccount, setDefaultPayoutAccount] = useState('');
   const [salonPhone, setSalonPhone] = useState('');
 
-  const [barberHours, setBarberHours] = useState<Record<string, OpeningHour>>(DEFAULT_HOURS);
-
   const bookingUrl = `${window.location.origin}/booking/${settings?.slug || ''}`;
+
   const isCompleted = (status?: string) => status === 'done' || status === 'completed';
 
   const totalNetRevenue = useMemo(() => {
@@ -230,6 +218,11 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
     return Math.max(0, totalNetRevenue - takenOrInFlight);
   }, [totalNetRevenue, takenOrInFlight]);
 
+  const hasPendingPayout = useMemo(
+    () => payoutRequests.some(p => p.status === 'created' || p.status === 'pending' || p.status === 'processing'),
+    [payoutRequests]
+  );
+
   const recentBookings = useMemo(() => {
     return [...bookings]
       .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
@@ -245,11 +238,15 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
   const loadAll = async () => {
     setLoading(true);
     try {
-      const { data: s } = await supabase
+      const { data: s, error: sError } = await supabase
         .from('booking_settings')
         .select('*')
         .eq('user_id', userId)
         .maybeSingle();
+
+      if (sError) {
+        console.error('Erreur chargement booking_settings:', sError);
+      }
 
       if (s) {
         setSettings(s);
@@ -266,7 +263,8 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
         if (s.salon_phone) setSalonPhone(s.salon_phone);
       } else {
         setSettings(null);
-        setSlug(`salon-${userId.slice(0, 8)}`);
+        const defaultSlug = `salon-${userId.slice(0, 8)}`;
+        setSlug(defaultSlug);
         setSalonName('');
         setIsActive(true);
       }
@@ -277,6 +275,7 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
         .eq('salon_user_id', userId)
         .order('booking_date', { ascending: false })
         .order('booking_time', { ascending: false });
+
       setBookings(b || []);
 
       const { data: p } = await supabase
@@ -284,13 +283,8 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
         .select('*')
         .eq('user_id', userId)
         .order('requested_at', { ascending: false });
-      setPayoutRequests(p || []);
 
-      const { data: bb } = await supabase
-        .from('barbers')
-        .select('id, name, photo, user_id, opening_hours')
-        .eq('user_id', userId);
-      setBarbers(bb || []);
+      setPayoutRequests(p || []);
     } catch (err) {
       console.error(err);
     } finally {
@@ -323,18 +317,21 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
 
   const validateAndCompleteBooking = async (qrCodeValue: string) => {
     if (!qrCodeValue || processing) return;
+
     setProcessing(true);
     setScanError(null);
+
     try {
       const cleanQR = qrCodeValue.trim();
-      let bookingId: string | null = null;
-      let ticketNumber: string | null = null;
+
+      let bookingId = null;
+      let ticketNumber = null;
 
       if (cleanQR.startsWith('{')) {
         try {
           const parsed = JSON.parse(cleanQR);
-          bookingId = parsed.booking_id || parsed.id || null;
-          ticketNumber = parsed.ticket_number || null;
+          bookingId = parsed.booking_id || parsed.id;
+          ticketNumber = parsed.ticket_number;
         } catch {}
       }
       if (!bookingId && cleanQR.length === 36 && cleanQR.includes('-')) bookingId = cleanQR;
@@ -362,27 +359,63 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
         if (!error && data) booking = data as Booking;
       }
 
-      if (!booking) { setScanError('❌ Réservation non trouvée'); setProcessing(false); return; }
-      if (booking.status === 'cancelled' || booking.status === 'refunded') {
-        setScanError('❌ Ce ticket a été annulé par le client'); setProcessing(false); return;
+      if (!booking) {
+        setScanError('❌ Réservation non trouvée');
+        setProcessing(false);
+        return;
       }
-      if (booking.qr_code_scanned) { setScanError('❌ Ticket déjà scanné'); setProcessing(false); return; }
-      if (isCompleted(booking.status)) { setScanError('❌ Ticket déjà terminé'); setProcessing(false); return; }
+
+      if (booking.status === 'cancelled' || booking.status === 'refunded') {
+        setScanError('❌ Ce ticket a été annulé par le client');
+        setProcessing(false);
+        return;
+      }
+
+      if (booking.qr_code_scanned) {
+        setScanError(`❌ Ticket déjà scanné`);
+        setProcessing(false);
+        return;
+      }
+
+      if (isCompleted(booking.status)) {
+        setScanError(`❌ Ticket déjà terminé`);
+        setProcessing(false);
+        return;
+      }
 
       const now = new Date().toISOString();
+
       const { error: updateError } = await supabase
         .from('bookings')
-        .update({ qr_code_scanned: true, scanned_at: now, status: 'completed' })
+        .update({
+          qr_code_scanned: true,
+          scanned_at: now,
+          status: 'completed',
+        })
         .eq('id', booking.id);
 
-      if (updateError) { setScanError('❌ Erreur validation'); setProcessing(false); return; }
+      if (updateError) {
+        console.error('Erreur update bookings:', updateError);
+        setScanError('❌ Erreur validation');
+        setProcessing(false);
+        return;
+      }
 
       try {
-        await supabase
+        const { error: histError } = await supabase
           .from('booking_history')
-          .update({ status: 'completed', updated_at: now })
+          .update({
+            status: 'completed',
+            updated_at: now,
+          })
           .or(`booking_id.eq.${booking.id},request_id.eq.${booking.request_id || booking.id}`);
-      } catch {}
+
+        if (histError) {
+          console.warn('⚠️ Sync booking_history:', histError.message);
+        }
+      } catch (err) {
+        console.warn('⚠️ Exception sync booking_history:', err);
+      }
 
       setBookings(prev => prev.map(b =>
         b.id === booking!.id
@@ -392,7 +425,11 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
 
       setScanSuccess(`✅ Ticket ${booking.ticket_number} validé ! Paiement débloqué (${booking.client_name})`);
 
-      setTimeout(() => { stopScanner(); loadAll(); }, 1500);
+      setTimeout(() => {
+        stopScanner();
+        loadAll();
+      }, 1500);
+
     } catch (err) {
       console.error(err);
       setScanError('❌ Erreur');
@@ -403,7 +440,10 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
 
   const startScanner = async () => {
     if (scannerRef.current) {
-      try { await scannerRef.current.stop(); await scannerRef.current.clear(); } catch {}
+      try {
+        await scannerRef.current.stop();
+        await scannerRef.current.clear();
+      } catch {}
       scannerRef.current = null;
     }
 
@@ -415,13 +455,19 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
     setTimeout(async () => {
       try {
         const scannerContainer = document.getElementById(SCANNER_ID);
-        if (!scannerContainer) { setScanError('❌ Erreur technique'); setScanning(false); return; }
+        if (!scannerContainer) {
+          setScanError("❌ Erreur technique");
+          setScanning(false);
+          return;
+        }
 
         try {
           const stream = await navigator.mediaDevices.getUserMedia({ video: true });
-          stream.getTracks().forEach(t => t.stop());
+          stream.getTracks().forEach(track => track.stop());
         } catch {
-          setScanError('❌ Permission caméra refusée'); setScanning(false); return;
+          setScanError("❌ Permission caméra refusée");
+          setScanning(false);
+          return;
         }
 
         const scanner = new Html5Qrcode(SCANNER_ID);
@@ -429,13 +475,15 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
 
         const cameras = await Html5Qrcode.getCameras();
         if (!cameras || cameras.length === 0) {
-          setScanError('❌ Aucune caméra trouvée'); setScanning(false); return;
+          setScanError("❌ Aucune caméra trouvée");
+          setScanning(false);
+          return;
         }
 
         const backCamera = cameras.find(c =>
-          c.label.toLowerCase().includes('back') ||
-          c.label.toLowerCase().includes('rear') ||
-          c.label.toLowerCase().includes('arrière')
+          c.label.toLowerCase().includes("back") ||
+          c.label.toLowerCase().includes("rear") ||
+          c.label.toLowerCase().includes("arrière")
         ) || cameras[0];
 
         await scanner.start(
@@ -445,7 +493,7 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
           () => {}
         );
       } catch (err) {
-        console.error('Erreur scanner:', err);
+        console.error("Erreur scanner:", err);
         setScanError("❌ Impossible d'accéder à la caméra");
         setScanning(false);
       }
@@ -470,13 +518,6 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
     setOpeningHours(prev => ({ ...prev, [day]: { ...prev[day], [field]: value } }));
   };
 
-  const updateBarberHour = (day: string, field: keyof OpeningHour, value: string | boolean) => {
-    setBarberHours(prev => ({
-      ...prev,
-      [day]: { ...(prev[day] || { open: '09:00', close: '18:00', closed: false }), [field]: value },
-    }));
-  };
-
   const toggleIsActive = async () => {
     if (!settings) {
       alert("⚠️ Enregistrez d'abord les paramètres du salon avant d'activer la page.");
@@ -491,6 +532,7 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
       .eq('id', settings.id);
 
     if (error) {
+      console.error('Erreur toggle is_active:', error);
       setIsActive(!newValue);
       alert('❌ Impossible de modifier le statut');
     } else {
@@ -498,6 +540,7 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
     }
   };
 
+  // ✅ FONCTION handleSave MODIFIÉE : validation du téléphone obligatoire
   const handleSave = async () => {
     setSlugError('');
     setSalonPhoneError('');
@@ -509,6 +552,7 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
       return;
     }
 
+    // ✅ VALIDATION DU NUMÉRO DE TÉLÉPHONE DU SALON (OBLIGATOIRE)
     const cleanSalonPhone = salonPhone.replace(/\D/g, '');
     if (!cleanSalonPhone || cleanSalonPhone.length < 9) {
       setSalonPhoneError('Le numéro de téléphone du salon est obligatoire (9 chiffres sans indicatif).');
@@ -541,12 +585,15 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
         booking_type: 'event',
         default_payout_mode: defaultPayoutMode,
         default_payout_account: defaultPayoutAccount.replace(/\D/g, ''),
-        salon_phone: cleanSalonPhone,
+        salon_phone: cleanSalonPhone, // ✅ Numéro obligatoire
         updated_at: new Date().toISOString(),
       };
 
       if (settings) {
-        const { error } = await supabase.from('booking_settings').update(updateData).eq('id', settings.id);
+        const { error } = await supabase
+          .from('booking_settings')
+          .update(updateData)
+          .eq('id', settings.id);
         if (error) {
           if (error.code === '23505') {
             setSlugError('Ce slug est déjà utilisé par un autre salon');
@@ -556,7 +603,9 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
           throw error;
         }
       } else {
-        const { error } = await supabase.from('booking_settings').insert({ user_id: userId, ...updateData });
+        const { error } = await supabase
+          .from('booking_settings')
+          .insert({ user_id: userId, ...updateData });
         if (error) {
           if (error.code === '23505') {
             setSlugError('Ce slug est déjà utilisé par un autre salon');
@@ -575,36 +624,6 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
       alert('❌ Erreur lors de la sauvegarde : ' + (err.message || 'inconnue'));
     } finally {
       setSaving(false);
-    }
-  };
-
-  const openBarberHours = (barber: Barber) => {
-    setSelectedBarber(barber);
-    setBarberHours(barber.opening_hours || DEFAULT_HOURS);
-    setView('barber-hours');
-  };
-
-  const saveBarberHours = async () => {
-    if (!selectedBarber) return;
-    setSavingBarber(true);
-    try {
-      const { error } = await supabase
-        .from('barbers')
-        .update({ opening_hours: barberHours })
-        .eq('id', selectedBarber.id);
-
-      if (error) throw error;
-
-      setBarbers(prev =>
-        prev.map(b => (b.id === selectedBarber.id ? { ...b, opening_hours: barberHours } : b))
-      );
-      alert(`✅ Horaires de ${selectedBarber.name} enregistrés !`);
-      setView('settings');
-    } catch (err: any) {
-      console.error(err);
-      alert('❌ Erreur : ' + (err.message || 'inconnue'));
-    } finally {
-      setSavingBarber(false);
     }
   };
 
@@ -665,7 +684,11 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
       }
 
       const { data, error } = await supabase.functions.invoke('initiate-unitechpay-payout', {
-        body: { amount, payout_mode: withdrawMode, payout_account: account },
+        body: {
+          amount,
+          payout_mode: withdrawMode,
+          payout_account: account,
+        },
       });
 
       if (error) {
@@ -675,6 +698,16 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
           if (ctx && typeof ctx.json === 'function') {
             const body = await ctx.json();
             if (body?.error) message = body.error;
+          } else if (ctx && typeof ctx.text === 'function') {
+            const text = await ctx.text();
+            if (text) {
+              try {
+                const parsed = JSON.parse(text);
+                message = parsed.error || parsed.message || text;
+              } catch {
+                message = text;
+              }
+            }
           }
         } catch {}
         setWithdrawError(message);
@@ -687,11 +720,11 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
         return;
       }
 
-      setWithdrawSuccess(
-        data?.status === 'success'
-          ? `✅ ${amount.toLocaleString()} CFA envoyés avec succès via UnitechPay !`
-          : `⏳ Retrait en cours de traitement via UnitechPay.`
-      );
+      if (data?.status === 'success') {
+        setWithdrawSuccess(`✅ ${amount.toLocaleString()} CFA envoyés avec succès via UnitechPay !`);
+      } else {
+        setWithdrawSuccess(`⏳ Retrait en cours de traitement via UnitechPay.`);
+      }
 
       await loadAll();
       setTimeout(() => {
@@ -730,88 +763,15 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
     );
   }
 
-  // ── Vue horaires d'un coiffeur ──
-  if (view === 'barber-hours' && selectedBarber) {
-    return (
-      <div className="min-h-screen bg-zinc-950 pb-24">
-        <div className="sticky top-0 bg-zinc-950 border-b border-zinc-800 px-4 py-4 flex items-center gap-3 z-10">
-          <button onClick={() => setView('settings')} className="text-zinc-400 hover:text-white p-1 -ml-1">
-            <ChevronLeft className="w-6 h-6" />
-          </button>
-          <h2 className="text-white text-lg font-bold truncate">Horaires de {selectedBarber.name}</h2>
-        </div>
-
-        <div className="max-w-lg mx-auto px-4 pt-4 space-y-4">
-          <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 flex items-center gap-3">
-            <div className="w-12 h-12 rounded-full bg-zinc-700 overflow-hidden flex-shrink-0">
-              {selectedBarber.photo ? (
-                <img src={selectedBarber.photo} alt={selectedBarber.name} className="w-full h-full object-cover" />
-              ) : (
-                <div className="w-full h-full flex items-center justify-center">
-                  <User className="w-6 h-6 text-zinc-500" />
-                </div>
-              )}
-            </div>
-            <div className="min-w-0">
-              <p className="text-white font-bold truncate">{selectedBarber.name}</p>
-              <p className="text-zinc-500 text-xs">Jours et heures de travail personnels</p>
-            </div>
-          </div>
-
-          <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-3">
-            <h3 className="text-white font-bold">Jours et heures d'ouverture</h3>
-            <div className="space-y-2">
-              {DAYS.map(({ key, label }) => (
-                <div key={key} className="flex flex-wrap items-center gap-2">
-                  <div className="w-10 sm:w-12 text-white text-sm font-medium">{label}</div>
-                  <button
-                    onClick={() => updateBarberHour(key, 'closed', !barberHours[key]?.closed)}
-                    className={`shrink-0 px-3 py-1.5 rounded-lg text-xs font-semibold ${
-                      barberHours[key]?.closed ? 'bg-red-500/20 text-red-400' : 'bg-emerald-500/20 text-emerald-400'
-                    }`}
-                  >
-                    {barberHours[key]?.closed ? 'Fermé' : 'Ouvert'}
-                  </button>
-                  {!barberHours[key]?.closed && (
-                    <div className="flex items-center gap-2 flex-1 min-w-0 flex-wrap">
-                      <input
-                        type="time"
-                        value={barberHours[key]?.open || '09:00'}
-                        onChange={(e) => updateBarberHour(key, 'open', e.target.value)}
-                        className="bg-zinc-800 border border-zinc-700 rounded-lg px-2 py-1.5 text-white text-xs"
-                      />
-                      <span className="text-zinc-500">-</span>
-                      <input
-                        type="time"
-                        value={barberHours[key]?.close || '18:00'}
-                        onChange={(e) => updateBarberHour(key, 'close', e.target.value)}
-                        className="bg-zinc-800 border border-zinc-700 rounded-lg px-2 py-1.5 text-white text-xs"
-                      />
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <button
-            onClick={saveBarberHours}
-            disabled={savingBarber}
-            className="w-full bg-white text-black font-bold py-3.5 rounded-xl active:scale-[0.98] transition disabled:opacity-50"
-          >
-            {savingBarber ? 'Enregistrement...' : `Enregistrer les horaires de ${selectedBarber.name}`}
-          </button>
-        </div>
-      </div>
-    );
-  }
-
   // ── Vue Paramètres ──
   if (view === 'settings') {
     return (
       <div className="min-h-screen bg-zinc-950 pb-24">
         <div className="sticky top-0 bg-zinc-950 border-b border-zinc-800 px-4 py-4 flex items-center gap-3 z-10">
-          <button onClick={() => setView('home')} className="text-zinc-400 hover:text-white p-1 -ml-1">
+          <button
+            onClick={() => setView('home')}
+            className="text-zinc-400 hover:text-white transition p-1 -ml-1"
+          >
             <ChevronLeft className="w-6 h-6" />
           </button>
           <h2 className="text-white text-lg font-bold">Paramètres</h2>
@@ -820,14 +780,18 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
         <div className="max-w-lg mx-auto px-4 pt-4 space-y-5 sm:space-y-6">
           <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4">
             <div className="flex items-center justify-between gap-3">
-              <div>
+              <div className="min-w-0">
                 <h3 className="text-white font-bold">Page active</h3>
                 <p className="text-zinc-500 text-xs">
-                  {settings ? 'Les clients peuvent réserver' : "Enregistrez d'abord les paramètres ci-dessous"}
+                  {settings
+                    ? 'Les clients peuvent réserver'
+                    : 'Enregistrez d\'abord les paramètres ci-dessous'}
                 </p>
               </div>
-              <button onClick={toggleIsActive}>
-                {isActive ? <ToggleRight className="w-9 h-9 text-green-500" /> : <ToggleLeft className="w-9 h-9 text-zinc-600" />}
+              <button onClick={toggleIsActive} className="shrink-0">
+                {isActive
+                  ? <ToggleRight className="w-9 h-9 text-green-500" />
+                  : <ToggleLeft className="w-9 h-9 text-zinc-600" />}
               </button>
             </div>
           </div>
@@ -841,7 +805,7 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
                 type="text"
                 value={salonName}
                 onChange={(e) => setSalonName(e.target.value)}
-                className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-3 py-2.5 text-white text-sm"
+                className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-3 py-2.5 text-white text-sm focus:outline-none focus:border-white"
                 placeholder="Mon Salon"
               />
             </div>
@@ -852,7 +816,7 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
                 type="text"
                 value={slug}
                 onChange={(e) => setSlug(e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '-'))}
-                className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-3 py-2.5 text-white text-sm"
+                className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-3 py-2.5 text-white text-sm focus:outline-none focus:border-white"
                 placeholder="mon-salon"
               />
               {slugError && <p className="text-red-400 text-xs mt-1">{slugError}</p>}
@@ -866,12 +830,13 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
               <textarea
                 value={welcomeMsg}
                 onChange={(e) => setWelcomeMsg(e.target.value)}
-                className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-3 py-2.5 text-white text-sm"
+                className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-3 py-2.5 text-white text-sm focus:outline-none focus:border-white"
                 rows={3}
                 placeholder="Bienvenue dans notre salon..."
               />
             </div>
 
+            {/* ✅ CHAMP TÉLÉPHONE MODIFIÉ AVEC VALIDATION OBLIGATOIRE */}
             <div>
               <label className="text-zinc-400 text-xs block mb-1">
                 Téléphone du salon <span className="text-red-400">*</span> (obligatoire pour recevoir les SMS de réservation)
@@ -885,69 +850,27 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
                   if (salonPhoneError) setSalonPhoneError('');
                 }}
                 placeholder="771234567"
-                className={`w-full bg-zinc-800 border rounded-xl px-3 py-2.5 text-white text-sm ${
-                  salonPhoneError ? 'border-red-500' : 'border-zinc-700'
+                className={`w-full bg-zinc-800 border rounded-xl px-3 py-2.5 text-white text-sm focus:outline-none transition ${
+                  salonPhoneError
+                    ? 'border-red-500 focus:border-red-400'
+                    : 'border-zinc-700 focus:border-white'
                 }`}
               />
               {salonPhoneError && (
                 <p className="text-red-400 text-xs mt-1 flex items-center gap-1">
-                  <AlertTriangle className="w-3 h-3 shrink-0" /> {salonPhoneError}
+                  <AlertTriangle className="w-3 h-3 shrink-0" />
+                  {salonPhoneError}
                 </p>
               )}
+              <p className="text-zinc-500 text-[11px] mt-1">
+                Sans indicatif pays (221). Ce numéro est <strong>obligatoire</strong> : il recevra un SMS à chaque réservation confirmée.
+              </p>
             </div>
-          </div>
-
-          {/* ── HORAIRES D'OUVERTURE : LISTE DE TOUS LES COIFFEURS ── */}
-          <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-3">
-            <h3 className="text-white font-bold">Horaires d'ouverture</h3>
-            <p className="text-zinc-500 text-xs">
-              Sélectionnez un coiffeur pour définir ses jours et heures de travail personnels.
-            </p>
-
-            {barbers.length === 0 ? (
-              <div className="text-center py-4 text-zinc-500 text-sm">
-                Aucun coiffeur enregistré dans ce salon
-              </div>
-            ) : (
-              <div className="space-y-2">
-                {barbers.map(b => {
-                  const hours = b.opening_hours || DEFAULT_HOURS;
-                  const openDays = DAYS.filter(d => hours[d.key] && !hours[d.key].closed);
-                  return (
-                    <button
-                      key={b.id}
-                      onClick={() => openBarberHours(b)}
-                      className="w-full flex items-center justify-between gap-3 bg-zinc-800 hover:bg-zinc-700 rounded-xl p-3 transition text-left"
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-10 h-10 rounded-full bg-zinc-700 overflow-hidden flex-shrink-0">
-                          {b.photo ? (
-                            <img src={b.photo} alt={b.name} className="w-full h-full object-cover" />
-                          ) : (
-                            <div className="w-full h-full flex items-center justify-center">
-                              <User className="w-5 h-5 text-zinc-500" />
-                            </div>
-                          )}
-                        </div>
-                        <div className="min-w-0">
-                          <p className="text-white font-semibold text-sm truncate">{b.name}</p>
-                          <p className="text-zinc-500 text-[11px] truncate">
-                            {openDays.length === 0
-                              ? 'Aucun jour ouvert'
-                              : openDays.map(d => d.label).join(' · ')}
-                          </p>
-                        </div>
-                      </div>
-                      <ChevronRight className="w-4 h-4 text-zinc-400 shrink-0" />
-                    </button>
-                  );
-                })}
-              </div>
-            )}
           </div>
 
           <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-3">
             <h3 className="text-white font-bold">Services</h3>
+
             <div className="space-y-2 max-h-64 overflow-y-auto">
               {eventServices.length === 0 ? (
                 <div className="text-center py-6 text-zinc-500 text-sm">Aucun service ajouté</div>
@@ -956,11 +879,14 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
                   <div key={service.id} className="flex items-center gap-2 bg-zinc-800 rounded-xl p-3">
                     <div className="flex-1 min-w-0">
                       <p className="text-white text-sm font-medium break-words">{service.name}</p>
-                      <p className="text-emerald-400 text-xs font-semibold">{service.price.toLocaleString()} CFA</p>
+                      <p className="text-emerald-400 text-xs font-semibold">
+                        {service.price.toLocaleString()} CFA
+                      </p>
                     </div>
                     <button
                       onClick={() => setEventServices(eventServices.filter((_, i) => i !== idx))}
-                      className="shrink-0 p-2 bg-red-500/20 text-red-400 rounded-lg"
+                      className="shrink-0 p-2 bg-red-500/20 hover:bg-red-500/30 text-red-400 rounded-lg transition active:scale-95"
+                      aria-label="Supprimer"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -969,7 +895,7 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
               )}
             </div>
 
-            <div className="border-t border-zinc-800 pt-3 space-y-2">
+            <div className="border-t border-zinc-800 pt-3 mt-2 space-y-2">
               <p className="text-zinc-400 text-xs">➕ Ajouter un service</p>
               <div className="grid grid-cols-1 sm:grid-cols-[1fr_120px_auto] gap-2">
                 <input
@@ -977,28 +903,28 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
                   value={newEventService.name}
                   onChange={(e) => setNewEventService({ ...newEventService, name: e.target.value })}
                   placeholder="Nom du service"
-                  className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-3 py-2.5 text-white text-sm"
+                  className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-3 py-2.5 text-white text-sm focus:outline-none focus:border-white"
                 />
                 <input
                   type="number"
                   value={newEventService.price}
                   onChange={(e) => setNewEventService({ ...newEventService, price: e.target.value })}
                   placeholder="Prix (CFA)"
-                  className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-3 py-2.5 text-white text-sm"
+                  className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-3 py-2.5 text-white text-sm focus:outline-none focus:border-white"
                 />
                 <button
                   onClick={addEventService}
-                  className="w-full sm:w-auto flex items-center justify-center gap-2 bg-white text-black font-semibold py-2.5 px-4 rounded-xl"
+                  className="w-full sm:w-auto flex items-center justify-center gap-2 bg-white text-black font-semibold py-2.5 px-4 rounded-xl active:scale-95 transition"
                 >
-                  <Plus className="w-4 h-4" /> Ajouter
+                  <Plus className="w-4 h-4" />
+                  <span>Ajouter</span>
                 </button>
               </div>
             </div>
           </div>
 
           <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-3">
-            <h3 className="text-white font-bold">Horaires généraux du salon</h3>
-            <p className="text-zinc-500 text-xs">Utilisés par défaut si un coiffeur n'a pas d'horaires personnels.</p>
+            <h3 className="text-white font-bold">Horaires d'ouverture</h3>
             <div className="space-y-2">
               {DAYS.map(({ key, label }) => (
                 <div key={key} className="flex flex-wrap items-center gap-2">
@@ -1006,7 +932,9 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
                   <button
                     onClick={() => updateOpeningHour(key, 'closed', !openingHours[key]?.closed)}
                     className={`shrink-0 px-3 py-1.5 rounded-lg text-xs font-semibold ${
-                      openingHours[key]?.closed ? 'bg-red-500/20 text-red-400' : 'bg-emerald-500/20 text-emerald-400'
+                      openingHours[key]?.closed
+                        ? 'bg-red-500/20 text-red-400'
+                        : 'bg-emerald-500/20 text-emerald-400'
                     }`}
                   >
                     {openingHours[key]?.closed ? 'Fermé' : 'Ouvert'}
@@ -1035,12 +963,13 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
 
           <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-3">
             <h3 className="text-white font-bold">Configuration</h3>
+
             <div>
               <label className="text-zinc-400 text-xs block mb-1">Intervalle de réservation (minutes)</label>
               <select
                 value={bookingInterval}
                 onChange={(e) => setBookingInterval(Number(e.target.value))}
-                className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-3 py-2.5 text-white text-sm"
+                className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-3 py-2.5 text-white text-sm focus:outline-none focus:border-white"
               >
                 <option value={30}>30 minutes</option>
                 <option value={60}>1 heure</option>
@@ -1048,12 +977,13 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
                 <option value={120}>2 heures</option>
               </select>
             </div>
+
             <div>
               <label className="text-zinc-400 text-xs block mb-1">Réservation jusqu'à (jours)</label>
               <select
                 value={advanceDays}
                 onChange={(e) => setAdvanceDays(Number(e.target.value))}
-                className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-3 py-2.5 text-white text-sm"
+                className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-3 py-2.5 text-white text-sm focus:outline-none focus:border-white"
               >
                 <option value={7}>7 jours</option>
                 <option value={14}>14 jours</option>
@@ -1062,22 +992,50 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
                 <option value={90}>90 jours</option>
               </select>
             </div>
+
+            <div className="bg-blue-500/10 border border-blue-500/20 rounded-xl p-3">
+              <p className="text-blue-400 text-xs">
+                💳 Le client paie directement pour confirmer sa réservation — aucun RDV n'est enregistré sans paiement validé.
+              </p>
+            </div>
+
+            <div className="bg-amber-500/10 border border-amber-500/20 rounded-xl p-3 flex items-start gap-2">
+              <Lock className="w-3.5 h-3.5 text-amber-400 mt-0.5 shrink-0" />
+              <p className="text-amber-400 text-xs">
+                🔒 Pour votre sécurité et celle du client, l'argent d'une réservation n'est débloqué pour retrait
+                qu'après avoir <strong>scanné le QR code du client</strong> à la fin du service.
+              </p>
+            </div>
+
+            <div className="bg-red-500/10 border border-red-500/20 rounded-xl p-3 flex items-start gap-2">
+              <RotateCcw className="w-3.5 h-3.5 text-red-400 mt-0.5 shrink-0" />
+              <p className="text-red-400 text-xs">
+                ↩️ <strong>Politique d'annulation</strong> : le client peut annuler et être remboursé jusqu'à la date
+                de la réservation. Les réservations annulées ne comptent pas dans votre solde.
+              </p>
+            </div>
           </div>
 
           <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-3">
             <h3 className="text-white font-bold flex items-center gap-2">
-              <Wallet className="w-4 h-4 text-emerald-400" /> Retrait automatique
+              <Wallet className="w-4 h-4 text-emerald-400" />
+              Retrait automatique
             </h3>
+            <p className="text-zinc-500 text-xs">
+              Renseignez votre mode de retrait par défaut pour retirer votre solde en un clic depuis l'accueil.
+            </p>
+
             <div>
               <label className="text-zinc-400 text-xs block mb-1">Mode de retrait</label>
               <select
                 value={defaultPayoutMode}
                 onChange={(e) => setDefaultPayoutMode(e.target.value)}
-                className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-3 py-2.5 text-white text-sm"
+                className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-3 py-2.5 text-white text-sm focus:outline-none focus:border-white"
               >
                 {PAYOUT_MODES.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
               </select>
             </div>
+
             <div>
               <label className="text-zinc-400 text-xs block mb-1">Numéro (sans indicatif pays)</label>
               <input
@@ -1086,7 +1044,7 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
                 value={defaultPayoutAccount}
                 onChange={(e) => setDefaultPayoutAccount(e.target.value.replace(/\D/g, ''))}
                 placeholder="771234567"
-                className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-3 py-2.5 text-white text-sm"
+                className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-3 py-2.5 text-white text-sm focus:outline-none focus:border-white"
               />
             </div>
           </div>
@@ -1117,10 +1075,16 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
 
       <div className="bg-gradient-to-br from-indigo-600 to-blue-700 px-4 pt-4 pb-8 rounded-b-3xl">
         <div className="flex items-center justify-between mb-6">
-          <button onClick={() => setView('settings')} className="text-white/90 hover:text-white p-1 -ml-1">
+          <button
+            onClick={() => setView('settings')}
+            className="text-white/90 hover:text-white transition p-1 -ml-1"
+          >
             <Settings className="w-6 h-6" />
           </button>
-          <button onClick={loadAll} className="text-white/90 hover:text-white p-1 -mr-1">
+          <button
+            onClick={loadAll}
+            className="text-white/90 hover:text-white transition p-1 -mr-1"
+          >
             <RefreshCw className="w-5 h-5" />
           </button>
         </div>
@@ -1131,11 +1095,17 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
               {balanceVisible ? availableBalance.toLocaleString('fr-FR') : '••••••'}
             </span>
             <span className="text-white/70 text-xl sm:text-2xl font-bold">F</span>
-            <button onClick={() => setBalanceVisible(v => !v)} className="text-white/60 hover:text-white p-1">
+            <button
+              onClick={() => setBalanceVisible(v => !v)}
+              className="text-white/60 hover:text-white transition p-1"
+              aria-label="Afficher/masquer le solde"
+            >
               {balanceVisible ? <Eye className="w-5 h-5" /> : <EyeOff className="w-5 h-5" />}
             </button>
           </div>
-          <p className="text-white/60 text-xs mt-1 px-2">Solde disponible pour retrait (services terminés)</p>
+          <p className="text-white/60 text-xs mt-1 px-2">
+            Solde disponible pour retrait (services terminés)
+          </p>
           {pendingRevenue > 0 && (
             <p className="text-white/50 text-[11px] mt-1 flex items-center justify-center gap-1 px-2 flex-wrap">
               <Lock className="w-3 h-3 shrink-0" />
@@ -1154,14 +1124,16 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
           <button
             onClick={openWithdrawModal}
             disabled={availableBalance < MIN_PAYOUT_AMOUNT}
-            className="flex-1 flex items-center justify-center gap-2 bg-white text-indigo-700 font-bold py-3 rounded-xl active:scale-[0.98] transition disabled:opacity-40"
+            className="flex-1 flex items-center justify-center gap-2 bg-white text-indigo-700 font-bold py-3 rounded-xl active:scale-[0.98] transition disabled:opacity-40 disabled:active:scale-100"
           >
-            <ArrowDownToLine className="w-4 h-4" /> Retirer
+            <ArrowDownToLine className="w-4 h-4" />
+            Retirer
           </button>
           {payoutRequests.length > 0 && (
             <button
               onClick={() => setShowPayoutHistory(true)}
               className="flex items-center justify-center gap-2 bg-white/15 text-white font-semibold py-3 px-4 rounded-xl active:scale-[0.98] transition shrink-0"
+              aria-label="Historique des retraits"
             >
               <Clock className="w-4 h-4" />
             </button>
@@ -1170,8 +1142,15 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
 
         {settings && salonQRCode && (
           <div className="bg-sky-400/90 rounded-2xl p-4 flex flex-col items-center gap-2">
-            <button onClick={startScanner} className="bg-white p-3 rounded-xl shadow-lg active:scale-95 transition">
-              <img src={salonQRCode} alt="QR Code salon" className="w-28 h-28 sm:w-32 sm:h-32" />
+            <button
+              onClick={startScanner}
+              className="bg-white p-3 rounded-xl shadow-lg active:scale-95 transition"
+            >
+              <img
+                src={salonQRCode}
+                alt="QR Code salon — cliquez pour scanner"
+                className="w-28 h-28 sm:w-32 sm:h-32"
+              />
             </button>
             <p className="text-white/90 text-xs font-medium text-center px-2">
               Touchez le QR code pour scanner un ticket client
@@ -1202,7 +1181,7 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
             <div className="flex gap-2">
               <button
                 onClick={handleCopy}
-                className="flex-1 flex items-center justify-center gap-1.5 bg-white text-black font-semibold text-sm py-2.5 rounded-xl"
+                className="flex-1 flex items-center justify-center gap-1.5 bg-white text-black font-semibold text-sm py-2.5 rounded-xl active:scale-[0.98] transition"
               >
                 {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
                 {copied ? 'Copié !' : 'Copier'}
@@ -1211,7 +1190,7 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
                 href={bookingUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="w-11 h-11 flex items-center justify-center border border-zinc-700 rounded-xl text-zinc-400"
+                className="w-11 h-11 flex items-center justify-center border border-zinc-700 rounded-xl text-zinc-400 hover:text-white transition shrink-0"
               >
                 <ExternalLink className="w-4 h-4" />
               </a>
@@ -1236,15 +1215,23 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
                       </p>
                       <p className="text-zinc-500 text-xs truncate">
                         {b.barber_name && <span className="text-emerald-400">💈 {b.barber_name} · </span>}
-                        {new Date(b.created_at).toLocaleDateString('fr-FR')}
+                        {new Date(b.created_at).toLocaleDateString('fr-FR')} à{' '}
+                        {new Date(b.created_at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}
                       </p>
                     </div>
                     <div className="text-right shrink-0">
                       <span className={`font-bold text-sm block ${
-                        isCancelled ? 'text-red-400 line-through' : completed ? 'text-emerald-400' : 'text-amber-400'
+                        isCancelled ? 'text-red-400 line-through'
+                        : completed ? 'text-emerald-400'
+                        : 'text-amber-400'
                       }`}>
                         {isCancelled ? '-' : '+'}
                         {(b.net_amount ?? Math.round(b.service_price * (1 - NET_FEE_RATE))).toLocaleString()}F
+                      </span>
+                      <span className="text-[10px] text-zinc-500">
+                        {isCancelled ? 'remboursé'
+                          : completed ? 'débloqué'
+                          : 'en attente'}
                       </span>
                     </div>
                   </div>
@@ -1286,6 +1273,7 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
               {filteredBookings.map(booking => {
                 const isCancelled = booking.status === 'cancelled' || booking.status === 'refunded';
                 const completed = isCompleted(booking.status);
+                const refundAmount = booking.refund_amount || booking.service_price || 0;
                 const barberName = booking.barber_name || 'Non assigné';
 
                 return (
@@ -1297,7 +1285,7 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
                   >
                     <div className="flex items-center justify-between px-4 pt-4 pb-2 gap-2 flex-wrap">
                       <div className="flex items-center gap-2 flex-wrap min-w-0">
-                        <span className={`font-black font-mono text-sm bg-zinc-800 px-2.5 py-1 rounded-lg ${
+                        <span className={`font-black font-mono text-sm sm:text-base bg-zinc-800 px-2.5 py-1 rounded-lg leading-none ${
                           isCancelled ? 'text-zinc-500 line-through' : 'text-white'
                         }`}>
                           {booking.ticket_number}
@@ -1305,33 +1293,135 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
                         <span className={`text-[10px] px-2 py-1 rounded-full border font-semibold ${STATUS_COLORS[booking.status] || STATUS_COLORS.confirmed}`}>
                           {STATUS_LABELS[booking.status] || booking.status}
                         </span>
+                        {!isCancelled && (
+                          <span className="text-[10px] px-2 py-1 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 font-semibold">
+                            💳 Payé
+                          </span>
+                        )}
+                        {isCancelled && (
+                          <span className="text-[10px] px-2 py-1 rounded-full bg-red-500/15 text-red-400 border border-red-500/30 font-semibold flex items-center gap-1">
+                            <XCircle className="w-3 h-3" />
+                            Annulé
+                          </span>
+                        )}
                       </div>
                     </div>
 
                     <div className="px-4 pb-3 space-y-1.5">
                       <div className="flex items-center gap-2 text-sm text-zinc-300">
                         <User className="w-3.5 h-3.5 text-zinc-600 shrink-0" />
-                        <span className={isCancelled ? 'text-zinc-500 line-through' : ''}>{booking.client_name}</span>
+                        <span className={`truncate font-medium ${isCancelled ? 'text-zinc-500 line-through' : ''}`}>
+                          {booking.client_name}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2 text-sm text-zinc-400">
+                        <Phone className="w-3.5 h-3.5 text-zinc-600 shrink-0" />
+                        <a href={`tel:${booking.client_phone}`} className="truncate underline-offset-2 active:text-white">
+                          {booking.client_phone}
+                        </a>
                       </div>
                       <div className="flex items-center gap-2 text-sm text-zinc-400">
                         <Scissors className="w-3.5 h-3.5 text-zinc-600 shrink-0" />
                         <span className={`truncate flex-1 ${isCancelled ? 'line-through' : ''}`}>{booking.service_name}</span>
-                        <span className="shrink-0 font-bold text-xs text-white">
+                        <span className={`shrink-0 font-bold text-xs ${isCancelled ? 'text-zinc-500 line-through' : 'text-white'}`}>
                           {booking.service_price.toLocaleString()} CFA
                         </span>
                       </div>
+
                       <div className="flex items-center gap-2 text-sm text-zinc-400">
                         <span className="text-zinc-600 shrink-0">💈</span>
                         <span className="truncate">
-                          Coiffeur : <span className="font-semibold text-white">{barberName}</span>
+                          Coiffeur : <span className={`font-semibold ${isCancelled ? 'text-zinc-500 line-through' : 'text-white'}`}>
+                            {barberName}
+                          </span>
                         </span>
                       </div>
+
+                      {booking.net_amount != null && !isCancelled && (
+                        <div className="flex items-center gap-2 text-sm text-zinc-500 pl-5">
+                          <span className="text-xs">Net reçu (après 15%)</span>
+                          <span className="ml-auto shrink-0 text-emerald-400 font-semibold text-xs">
+                            {booking.net_amount.toLocaleString()} CFA
+                          </span>
+                        </div>
+                      )}
                       <div className="flex items-center gap-2 text-sm text-zinc-400">
                         <Calendar className="w-3.5 h-3.5 text-zinc-600 shrink-0" />
-                        <span>{new Date(booking.booking_date).toLocaleDateString('fr-FR')}</span>
-                        <span className="font-bold text-white">{booking.booking_time.slice(0, 5)}</span>
+                        <span className={isCancelled ? 'text-zinc-500 line-through' : ''}>
+                          {new Date(booking.booking_date).toLocaleDateString('fr-FR')}
+                        </span>
+                        <span className={`font-bold ${isCancelled ? 'text-zinc-500 line-through' : 'text-white'}`}>
+                          {booking.booking_time.slice(0, 5)}
+                        </span>
                       </div>
+
+                      {booking.note && (
+                        <div className="flex items-start gap-2 text-sm text-zinc-400 mt-1">
+                          <span className="text-zinc-600 shrink-0">📝</span>
+                          <span className="italic break-words">{booking.note}</span>
+                        </div>
+                      )}
                     </div>
+
+                    {isCancelled && (
+                      <div className="px-4 pb-4 border-t border-red-500/20 pt-3 mt-1">
+                        <div className="bg-red-500/10 border border-red-500/30 rounded-xl p-3 space-y-2">
+                          <div className="flex items-center gap-2">
+                            <XCircle className="w-4 h-4 text-red-400 shrink-0" />
+                            <p className="text-red-400 font-semibold text-sm">
+                              Annulé par le client
+                            </p>
+                          </div>
+                          {booking.cancelled_at && (
+                            <div className="flex items-center gap-2 text-xs text-red-300/80">
+                              <Clock className="w-3 h-3 shrink-0" />
+                              <span>
+                                Le {new Date(booking.cancelled_at).toLocaleDateString('fr-FR')} à{' '}
+                                {new Date(booking.cancelled_at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}
+                              </span>
+                            </div>
+                          )}
+                          <div className="flex items-center justify-between text-xs pt-1 border-t border-red-500/20">
+                            <span className="text-red-300/70 flex items-center gap-1">
+                              <RotateCcw className="w-3 h-3" />
+                              Remboursement
+                            </span>
+                            <span className="text-red-400 font-bold">
+                              {refundAmount.toLocaleString()} CFA
+                            </span>
+                          </div>
+                          {booking.refund_status && (
+                            <p className="text-[10px] text-red-300/60 text-right">
+                              Statut : {booking.refund_status === 'processing' ? 'En cours' :
+                                      booking.refund_status === 'success' ? 'Effectué' :
+                                      booking.refund_status === 'failed' ? 'Échoué' :
+                                      booking.refund_status}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    {!isCancelled && (
+                      <div className="px-4 pb-4 border-t border-zinc-800/50 pt-3">
+                        {booking.status === 'confirmed' && (
+                          <div className="w-full flex items-center justify-center gap-2 text-amber-400 text-xs sm:text-sm py-2 px-2 bg-amber-500/10 rounded-xl text-center">
+                            <Lock className="w-4 h-4 shrink-0" />
+                            <span>
+                              En attente — {(booking.net_amount ?? Math.round(booking.service_price * (1 - NET_FEE_RATE))).toLocaleString()} CFA bloqués
+                            </span>
+                          </div>
+                        )}
+                        {completed && (
+                          <div className="w-full text-center text-emerald-400 text-xs sm:text-sm py-2 px-2 flex items-center justify-center gap-2 bg-emerald-500/10 rounded-xl">
+                            <CheckCircle2 className="w-4 h-4 shrink-0" />
+                            <span>
+                              Terminé — {(booking.net_amount ?? Math.round(booking.service_price * (1 - NET_FEE_RATE))).toLocaleString()} CFA débloqués
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -1349,13 +1439,17 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
                 <ArrowDownToLine className="w-5 h-5 text-emerald-400 shrink-0" />
                 <span className="truncate">Retirer mon solde</span>
               </h2>
-              <button onClick={() => setShowWithdrawModal(false)} className="w-9 h-9 rounded-full bg-zinc-800 flex items-center justify-center">
+              <button
+                onClick={() => setShowWithdrawModal(false)}
+                className="w-9 h-9 rounded-full bg-zinc-800 flex items-center justify-center active:scale-95 shrink-0"
+              >
                 <X className="w-4 h-4 text-white" />
               </button>
             </div>
 
             <p className="text-zinc-500 text-xs">
-              Solde disponible : <span className="text-emerald-400 font-semibold">{availableBalance.toLocaleString()} CFA</span>
+              Solde disponible :{' '}
+              <span className="text-emerald-400 font-semibold">{availableBalance.toLocaleString()} CFA</span>
             </p>
 
             <div>
@@ -1365,7 +1459,10 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
                 inputMode="numeric"
                 value={withdrawAmount}
                 onChange={(e) => setWithdrawAmount(e.target.value)}
-                className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-3 py-2.5 text-white text-sm"
+                max={availableBalance}
+                min={MIN_PAYOUT_AMOUNT}
+                className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-3 py-2.5 text-white text-sm focus:outline-none focus:border-white"
+                placeholder={`Min. ${MIN_PAYOUT_AMOUNT}`}
               />
             </div>
 
@@ -1374,7 +1471,7 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
               <select
                 value={withdrawMode}
                 onChange={(e) => setWithdrawMode(e.target.value)}
-                className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-3 py-2.5 text-white text-sm"
+                className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-3 py-2.5 text-white text-sm focus:outline-none focus:border-white"
               >
                 {PAYOUT_MODES.map(m => <option key={m.value} value={m.value}>{m.label}</option>)}
               </select>
@@ -1388,7 +1485,7 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
                 value={withdrawAccount}
                 onChange={(e) => setWithdrawAccount(e.target.value.replace(/\D/g, ''))}
                 placeholder="771234567"
-                className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-3 py-2.5 text-white text-sm"
+                className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-3 py-2.5 text-white text-sm focus:outline-none focus:border-white"
               />
             </div>
 
@@ -1408,25 +1505,34 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
             <button
               onClick={handleWithdraw}
               disabled={withdrawing}
-              className="w-full bg-white text-black font-bold py-3.5 rounded-xl disabled:opacity-50 flex items-center justify-center gap-2"
+              className="w-full bg-white text-black font-bold py-3.5 rounded-xl active:scale-[0.98] transition disabled:opacity-50 flex items-center justify-center gap-2"
             >
-              {withdrawing && <div className="animate-spin rounded-full h-4 w-4 border-2 border-black/30 border-t-black" />}
+              {withdrawing && (
+                <div className="animate-spin rounded-full h-4 w-4 border-2 border-black/30 border-t-black" />
+              )}
               {withdrawing ? 'Envoi en cours...' : 'Confirmer le retrait'}
             </button>
+            <p className="text-zinc-600 text-[11px] text-center">
+              Traitement instantané pour la plupart des wallets, jusqu'à 24h pour certains opérateurs.
+            </p>
           </div>
         </div>
       )}
 
-      {/* MODAL HISTORIQUE */}
+      {/* MODAL HISTORIQUE DES RETRAITS */}
       {showPayoutHistory && (
         <div className="fixed inset-0 z-[100] bg-black/70 flex items-end sm:items-center justify-center p-0 sm:p-4">
           <div className="w-full sm:max-w-md bg-zinc-900 border border-zinc-800 rounded-t-3xl sm:rounded-3xl p-5 space-y-3 max-h-[80vh] flex flex-col">
             <div className="flex items-center justify-between shrink-0 gap-3">
               <h2 className="text-white font-bold text-lg truncate">Historique des retraits</h2>
-              <button onClick={() => setShowPayoutHistory(false)} className="w-9 h-9 rounded-full bg-zinc-800 flex items-center justify-center">
+              <button
+                onClick={() => setShowPayoutHistory(false)}
+                className="w-9 h-9 rounded-full bg-zinc-800 flex items-center justify-center active:scale-95 shrink-0"
+              >
                 <X className="w-4 h-4 text-white" />
               </button>
             </div>
+
             <div className="space-y-2 overflow-y-auto">
               {recentPayouts.length === 0 ? (
                 <div className="text-center py-8 text-zinc-500 text-sm">Aucun retrait pour le moment</div>
@@ -1434,14 +1540,19 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
                 recentPayouts.map(p => (
                   <div key={p.id} className="bg-zinc-800 rounded-xl p-3 flex items-center justify-between gap-3">
                     <div className="min-w-0 flex-1">
-                      <p className="text-white font-semibold text-sm">
+                      <p className="text-white font-semibold text-sm break-words">
                         {p.amount.toLocaleString()} CFA
-                        <span className="text-zinc-500 font-normal"> · {PAYOUT_MODES.find(m => m.value === p.payout_mode)?.label || p.payout_mode}</span>
+                        <span className="text-zinc-500 font-normal">
+                          {' '}· {PAYOUT_MODES.find(m => m.value === p.payout_mode)?.label || p.payout_mode}
+                        </span>
                       </p>
                       <p className="text-zinc-500 text-xs">
                         {new Date(p.requested_at).toLocaleDateString('fr-FR')} à{' '}
                         {new Date(p.requested_at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}
                       </p>
+                      {p.status === 'failed' && p.response_text && (
+                        <p className="text-red-400 text-xs mt-0.5 break-words">{p.response_text}</p>
+                      )}
                     </div>
                     <span className={`shrink-0 text-[10px] px-2 py-1 rounded-full border font-semibold ${PAYOUT_STATUS_COLORS[p.status]}`}>
                       {PAYOUT_STATUS_LABELS[p.status]}
@@ -1459,29 +1570,49 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
         <div className="fixed inset-0 z-[100] bg-black flex flex-col">
           <div className="flex items-center justify-between p-4 border-b border-zinc-800 shrink-0">
             <h2 className="text-white font-bold text-lg">Scanner un ticket</h2>
-            <button onClick={stopScanner} className="w-10 h-10 rounded-full bg-zinc-800 flex items-center justify-center">
+            <button
+              onClick={stopScanner}
+              className="w-10 h-10 rounded-full bg-zinc-800 flex items-center justify-center active:scale-95"
+            >
               <X className="w-5 h-5 text-white" />
             </button>
           </div>
+
           <div className="flex-1 relative bg-black overflow-hidden min-h-[300px]">
             <div id={SCANNER_ID} className="w-full h-full" />
+            <div className="absolute inset-0 pointer-events-none flex items-center justify-center">
+              <div className="relative">
+                <div className="w-56 h-56 sm:w-64 sm:h-64 border-2 border-green-500 rounded-2xl" />
+                <div className="absolute -top-1 -left-1 w-8 h-8 border-t-4 border-l-4 border-green-500 rounded-tl-xl" />
+                <div className="absolute -top-1 -right-1 w-8 h-8 border-t-4 border-r-4 border-green-500 rounded-tr-xl" />
+                <div className="absolute -bottom-1 -left-1 w-8 h-8 border-b-4 border-l-4 border-green-500 rounded-bl-xl" />
+                <div className="absolute -bottom-1 -right-1 w-8 h-8 border-b-4 border-r-4 border-green-500 rounded-br-xl" />
+              </div>
+            </div>
+            <div className="absolute top-1/2 left-0 right-0 h-0.5 bg-green-500/50 animate-scan-line pointer-events-none" />
           </div>
+
           <div className="shrink-0 p-4 border-t border-zinc-800 space-y-2 bg-black">
             <p className="text-zinc-400 text-sm text-center">📱 Placez le QR code dans le cadre</p>
+
             {processing && (
               <div className="bg-blue-500/20 border border-blue-500/40 text-blue-300 rounded-xl p-3 flex items-center gap-2">
-                <div className="animate-spin rounded-full h-4 w-4 border-2 border-blue-400 border-t-transparent" />
+                <div className="animate-spin rounded-full h-4 w-4 border-2 border-blue-400 border-t-transparent shrink-0" />
                 <span>Validation en cours...</span>
               </div>
             )}
+
             {scanError && (
               <div className="bg-red-500/20 border border-red-500/40 text-red-300 rounded-xl p-3 flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 shrink-0" /> <span>{scanError}</span>
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span className="break-words">{scanError}</span>
               </div>
             )}
+
             {scanSuccess && (
               <div className="bg-green-500/20 border border-green-500/40 text-green-300 rounded-xl p-3 flex items-center gap-2">
-                <CheckCircle2 className="w-4 h-4 shrink-0" /> <span>{scanSuccess}</span>
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span className="break-words">{scanSuccess}</span>
               </div>
             )}
           </div>
