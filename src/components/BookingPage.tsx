@@ -59,7 +59,7 @@ function getDeviceId(): string {
   return deviceId;
 }
 
-/** Retourne les horaires du coiffeur pour un jour donné (fallback salon si null) */
+/** Horaires du coiffeur pour un jour donné (fallback salon si null) */
 function getHoursForDay(
   barber: Barber | null,
   salonHours: Record<string, OpeningHour>,
@@ -69,6 +69,17 @@ function getHoursForDay(
   const dayIndex = new Date(dateISO + 'T00:00:00').getDay();
   const dayKey = DAY_NAMES[dayIndex];
   return barber?.opening_hours?.[dayKey] ?? salonHours[dayKey] ?? null;
+}
+
+/** Le coiffeur travaille-t-il ce jour-là ? */
+function isBarberWorkingOnDate(
+  barber: Barber,
+  salonHours: Record<string, OpeningHour>,
+  dateISO: string
+): boolean {
+  if (!dateISO) return true;
+  const hours = getHoursForDay(barber, salonHours, dateISO);
+  return !!(hours && !hours.closed);
 }
 
 const POLL_MS = 15000;
@@ -344,13 +355,6 @@ export function BookingPage({ slug }: BookingPageProps) {
     }
   };
 
-  // ✅ Coiffeurs ouverts le jour sélectionné (selon leurs propres horaires)
-  const availableBarbers = barbers.filter(b => {
-    if (!form.date) return true;
-    const hours = getHoursForDay(b, settings?.opening_hours || {}, form.date);
-    return hours && !hours.closed;
-  });
-
   const selectedBarber = barbers.find(b => b.id === form.barberId) || null;
 
   // ✅ Créneaux générés à partir des horaires du coiffeur sélectionné (fallback salon)
@@ -409,13 +413,12 @@ export function BookingPage({ slug }: BookingPageProps) {
 
   useEffect(() => { refreshSlots(); }, [refreshSlots]);
 
-  // ✅ Si le coiffeur sélectionné n'est pas disponible le jour choisi, on le désélectionne
+  // ✅ Si le coiffeur sélectionné ne travaille pas ce jour-là, on le désélectionne
   useEffect(() => {
     if (!form.date || !form.barberId) return;
     const barber = barbers.find(b => b.id === form.barberId);
     if (!barber) return;
-    const hours = getHoursForDay(barber, settings?.opening_hours || {}, form.date);
-    if (!hours || hours.closed) {
+    if (!isBarberWorkingOnDate(barber, settings?.opening_hours || {}, form.date)) {
       setForm(prev => ({ ...prev, barberId: null, barberName: '', time: '' }));
     }
   }, [form.date, form.barberId, barbers, settings]);
@@ -817,21 +820,22 @@ export function BookingPage({ slug }: BookingPageProps) {
                 <label className="text-white text-sm font-semibold mb-2 flex items-center gap-2">
                   <User className="w-4 h-4" /> Choisissez votre coiffeur
                 </label>
-                {availableBarbers.length === 0 ? (
-                  <div className="bg-yellow-500/10 border border-yellow-500/40 rounded-xl p-4 text-center">
-                    <XCircle className="w-6 h-6 text-yellow-400 mx-auto mb-2" />
-                    <p className="text-yellow-300 text-sm">Aucun coiffeur disponible à cette date.</p>
-                  </div>
-                ) : (
-                  <div className="grid grid-cols-1 xs:grid-cols-2 sm:grid-cols-2 gap-2">
-                    {availableBarbers.map((b) => (
+                <div className="grid grid-cols-1 xs:grid-cols-2 sm:grid-cols-2 gap-2">
+                  {barbers.map((b) => {
+                    const working = !form.date || isBarberWorkingOnDate(b, settings.opening_hours || {}, form.date);
+                    const isSelected = form.barberId === b.id;
+
+                    return (
                       <button
                         key={b.id}
-                        onClick={() => setForm(prev => ({ ...prev, barberId: b.id, barberName: b.name, time: '' }))}
-                        className={`flex items-center gap-2 p-3 rounded-xl border-2 transition text-left ${
-                          form.barberId === b.id
-                            ? 'border-white bg-zinc-800'
-                            : 'border-zinc-700 bg-zinc-900 hover:border-zinc-500'
+                        disabled={!working}
+                        onClick={() => working && setForm(prev => ({ ...prev, barberId: b.id, barberName: b.name, time: '' }))}
+                        className={`relative flex items-center gap-2 p-3 rounded-xl border-2 transition text-left ${
+                          !working
+                            ? 'border-zinc-800 bg-zinc-900/50 opacity-50 cursor-not-allowed'
+                            : isSelected
+                              ? 'border-white bg-zinc-800'
+                              : 'border-zinc-700 bg-zinc-900 hover:border-zinc-500'
                         }`}
                       >
                         <div className="w-10 h-10 rounded-full bg-zinc-700 overflow-hidden flex-shrink-0">
@@ -843,11 +847,20 @@ export function BookingPage({ slug }: BookingPageProps) {
                             </div>
                           )}
                         </div>
-                        <p className="text-white text-xs font-semibold break-words min-w-0">{b.name}</p>
+                        <div className="min-w-0">
+                          <p className={`text-xs font-semibold break-words ${working ? 'text-white' : 'text-zinc-500'}`}>
+                            {b.name}
+                          </p>
+                          {!working && (
+                            <p className="text-[10px] text-red-400 font-medium mt-0.5">
+                              Indisponible ce jour
+                            </p>
+                          )}
+                        </div>
                       </button>
-                    ))}
-                  </div>
-                )}
+                    );
+                  })}
+                </div>
                 {errors.barberId && <p className="text-red-400 text-xs mt-1">{errors.barberId}</p>}
               </div>
             )}
