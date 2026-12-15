@@ -118,7 +118,6 @@ export function BookingPage({ slug }: BookingPageProps) {
     load();
   }, [slug]);
 
-  // ✅ NOUVEAU : Dès qu'il y a un request_id dans l'URL, on charge et affiche le ticket IMMÉDIATEMENT
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const resumeReq = params.get('request_id');
@@ -128,7 +127,6 @@ export function BookingPage({ slug }: BookingPageProps) {
     setStep('loading');
 
     const loadTicketImmediately = async () => {
-      // 1. Chercher d'abord dans bookings (si le webhook a été rapide)
       const { data: finalBooking } = await supabase
         .from('bookings').select('*').eq('request_id', resumeReq).maybeSingle();
 
@@ -137,12 +135,10 @@ export function BookingPage({ slug }: BookingPageProps) {
         return;
       }
 
-      // 2. Sinon, utiliser les données de booking_requests (qui existent forcément)
       const { data: request } = await supabase
         .from('booking_requests').select('*').eq('id', resumeReq).maybeSingle();
 
       if (request) {
-        // On affiche le ticket avec les données de la demande
         await showTicket({
           id: request.id,
           request_id: request.id,
@@ -159,23 +155,20 @@ export function BookingPage({ slug }: BookingPageProps) {
           is_fallback: true,
         });
 
-        // ✅ On lance la création de secours en arrière-plan (sans bloquer l'affichage)
         createBookingInBackground(request);
         return;
       }
 
-      // Si vraiment rien n'est trouvé, on reste sur le formulaire
       setStep('form');
     };
 
     loadTicketImmediately();
   }, []);
 
-  // ✅ Créer la réservation en arrière-plan (pour le salon)
   const createBookingInBackground = async (request: any) => {
     try {
       const ticketNumber = `TKT-${Date.now().toString().slice(-8)}`;
-      
+
       const { data: newBooking, error } = await supabase
         .from('bookings')
         .insert({
@@ -200,7 +193,6 @@ export function BookingPage({ slug }: BookingPageProps) {
         .single();
 
       if (error) {
-        // Si la ligne existe déjà (le webhook a été plus rapide), on ignore
         if (error.code === '23505') {
           console.log('La réservation existe déjà (créée par le webhook)');
         } else {
@@ -208,7 +200,6 @@ export function BookingPage({ slug }: BookingPageProps) {
         }
       } else {
         console.log('✅ Réservation créée en arrière-plan:', newBooking.ticket_number);
-        // Envoyer le SMS une fois la ligne créée
         supabase.functions.invoke('send-booking-confirmation', {
           body: { record: newBooking },
         }).catch((err) => console.error('Erreur SMS:', err));
@@ -218,7 +209,6 @@ export function BookingPage({ slug }: BookingPageProps) {
     }
   };
 
-  // ✅ Afficher le ticket avec le QR Code (instantanément)
   const showTicket = async (booking: any) => {
     const ticketNumber = booking.ticket_number || `LC-${Date.now().toString().slice(-8)}`;
 
@@ -245,7 +235,6 @@ export function BookingPage({ slug }: BookingPageProps) {
       salon_name: settings?.salon_name || 'Mon Salon',
     });
 
-    // Sauvegarder dans l'historique (en arrière-plan)
     saveToHistory(booking, qrData);
 
     setStep('success');
@@ -295,7 +284,18 @@ export function BookingPage({ slug }: BookingPageProps) {
       if (!hours || hours.closed) {
         setAvailableSlots([]); setBookedSlots([]); return;
       }
-      const allSlots = generateTimeSlots(hours.open, hours.close, settings.booking_interval_minutes || 90, 60);
+      let allSlots = generateTimeSlots(hours.open, hours.close, settings.booking_interval_minutes || 90, 60);
+
+      // ✅ NOUVEAU : Si la date choisie est aujourd'hui, retirer les heures déjà passées
+      const now = new Date();
+      const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      if (form.date === todayStr) {
+        const nowMinutes = now.getHours() * 60 + now.getMinutes();
+        allSlots = allSlots.filter(slot => {
+          const [h, m] = slot.split(':').map(Number);
+          return h * 60 + m > nowMinutes;
+        });
+      }
 
       let taken: string[] = [];
 
@@ -314,7 +314,7 @@ export function BookingPage({ slug }: BookingPageProps) {
 
       setBookedSlots(taken);
       setAvailableSlots(allSlots.filter(s => !taken.includes(s)));
-      if (form.time && taken.includes(form.time)) {
+      if (form.time && (taken.includes(form.time) || !allSlots.includes(form.time))) {
         setForm(prev => ({ ...prev, time: '' }));
       }
     } catch (err) { console.error(err); }
