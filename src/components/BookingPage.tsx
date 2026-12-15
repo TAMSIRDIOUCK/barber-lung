@@ -10,7 +10,13 @@ import QRCode from 'qrcode';
 
 interface OpeningHour { open: string; close: string; closed: boolean; }
 interface EventService { id: string; name: string; price: number; description?: string; }
-interface Barber { id: string; name: string; photo: string; user_id: string; }
+interface Barber {
+  id: string;
+  name: string;
+  photo: string;
+  user_id: string;
+  opening_hours: Record<string, OpeningHour> | null;
+}
 interface SalonSettings {
   id: string; slug: string; salon_name: string; welcome_message: string;
   logo_url: string | null; primary_color: string;
@@ -24,6 +30,8 @@ interface BookingForm {
   paymentMethod: 'wave' | 'orange_money' | null;
 }
 interface BookingPageProps { slug: string; }
+
+const DAY_NAMES = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
 
 function normalizeTime(time: string): string { return time.slice(0, 5); }
 
@@ -49,6 +57,18 @@ function getDeviceId(): string {
     localStorage.setItem('device_id', deviceId);
   }
   return deviceId;
+}
+
+/** Retourne les horaires du coiffeur pour un jour donné (fallback salon si null) */
+function getHoursForDay(
+  barber: Barber | null,
+  salonHours: Record<string, OpeningHour>,
+  dateISO: string
+): OpeningHour | null {
+  if (!dateISO) return null;
+  const dayIndex = new Date(dateISO + 'T00:00:00').getDay();
+  const dayKey = DAY_NAMES[dayIndex];
+  return barber?.opening_hours?.[dayKey] ?? salonHours[dayKey] ?? null;
 }
 
 const POLL_MS = 15000;
@@ -106,7 +126,9 @@ export function BookingPage({ slug }: BookingPageProps) {
           setSubscription(sub);
 
           const { data: bb } = await supabase
-            .from('barbers').select('id, name, photo, user_id').eq('user_id', data.user_id);
+            .from('barbers')
+            .select('id, name, photo, user_id, opening_hours')
+            .eq('user_id', data.user_id);
           if (bb?.length) setBarbers(bb);
         }
       } catch (err) {
@@ -119,7 +141,6 @@ export function BookingPage({ slug }: BookingPageProps) {
     load();
   }, [slug]);
 
-  // ✅ Vérifie si un créneau est déjà réservé pour ce coiffeur/date/heure
   const isSlotTaken = useCallback(async (date: string, time: string, barberId: string | null) => {
     if (!settings) return false;
     let query = supabase
@@ -323,20 +344,26 @@ export function BookingPage({ slug }: BookingPageProps) {
     }
   };
 
-  // ✅ Charge les créneaux pris pour ce salon à cette date (tous coiffeurs)
+  // ✅ Coiffeurs ouverts le jour sélectionné (selon leurs propres horaires)
+  const availableBarbers = barbers.filter(b => {
+    if (!form.date) return true;
+    const hours = getHoursForDay(b, settings?.opening_hours || {}, form.date);
+    return hours && !hours.closed;
+  });
+
+  const selectedBarber = barbers.find(b => b.id === form.barberId) || null;
+
+  // ✅ Créneaux générés à partir des horaires du coiffeur sélectionné (fallback salon)
   const refreshSlots = useCallback(async (silent = false) => {
     if (!form.date || !settings) return;
     if (!silent) setLoadingSlots(true);
     try {
-      const day = new Date(form.date + 'T00:00:00').getDay();
-      const dayNames = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
-      const hours = settings.opening_hours[dayNames[day]];
+      const hours = getHoursForDay(selectedBarber, settings.opening_hours, form.date);
       if (!hours || hours.closed) {
         setAvailableSlots([]); setBookedSlots([]); return;
       }
       let allSlots = generateTimeSlots(hours.open, hours.close, settings.booking_interval_minutes || 90, 60);
 
-      // Retirer les heures passées si on est aujourd'hui
       const now = new Date();
       const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
       if (form.date === todayStr) {
@@ -349,8 +376,6 @@ export function BookingPage({ slug }: BookingPageProps) {
 
       let taken: string[] = [];
 
-      // ✅ On récupère TOUTES les réservations du salon à cette date
-      // (pas seulement celles du coiffeur sélectionné)
       const { data: bkgs, error } = await supabase
         .from('bookings')
         .select('booking_time, barber_id')
@@ -360,23 +385,15 @@ export function BookingPage({ slug }: BookingPageProps) {
 
       if (error) console.warn('Erreur chargement créneaux:', error.message);
 
-      // Un créneau est bloqué si :
-      // - une réservation existe pour CE coiffeur à cette heure
-      // - OU une réservation existe sans coiffeur (barber_id null) à cette heure
-      // - OU (si la contrainte unique_booking_slot est sur salon/date/heure) une réservation existe tout court
       const rows = bkgs || [];
       taken = rows
         .filter(b =>
           !form.barberId ||
           b.barber_id === form.barberId ||
           b.barber_id === null ||
-          true // ← bloque aussi si un autre coiffeur a pris le créneau (contrainte salon/date/heure)
+          true
         )
         .map(b => normalizeTime(b.booking_time));
-
-      // ⚠️ Si vous voulez autoriser 2 coiffeurs différents à la même heure,
-      // remplacez le filtre ci-dessus par :
-      // .filter(b => !form.barberId || b.barber_id === form.barberId || b.barber_id === null)
 
       taken = [...new Set(taken)];
 
@@ -388,9 +405,20 @@ export function BookingPage({ slug }: BookingPageProps) {
       }
     } catch (err) { console.error(err); }
     finally { if (!silent) setLoadingSlots(false); }
-  }, [form.date, settings, form.time, form.barberId]);
+  }, [form.date, settings, form.time, form.barberId, selectedBarber]);
 
   useEffect(() => { refreshSlots(); }, [refreshSlots]);
+
+  // ✅ Si le coiffeur sélectionné n'est pas disponible le jour choisi, on le désélectionne
+  useEffect(() => {
+    if (!form.date || !form.barberId) return;
+    const barber = barbers.find(b => b.id === form.barberId);
+    if (!barber) return;
+    const hours = getHoursForDay(barber, settings?.opening_hours || {}, form.date);
+    if (!hours || hours.closed) {
+      setForm(prev => ({ ...prev, barberId: null, barberName: '', time: '' }));
+    }
+  }, [form.date, form.barberId, barbers, settings]);
 
   useEffect(() => {
     const id = setInterval(() => {
@@ -418,7 +446,6 @@ export function BookingPage({ slug }: BookingPageProps) {
     return Object.keys(e).length === 0;
   };
 
-  // ✅ Vérifie que le créneau est encore libre avant de passer au paiement
   const goToPayment = async () => {
     if (!validate() || !settings) return;
     if (subscription && !subscription.isActive) {
@@ -452,7 +479,6 @@ export function BookingPage({ slug }: BookingPageProps) {
       return;
     }
 
-    // ✅ Double vérification avant paiement
     const taken = await isSlotTaken(form.date, form.time, form.barberId);
     if (taken) {
       setSubmitError('⛔ Ce créneau vient d\'être réservé. Veuillez en choisir un autre.');
@@ -791,30 +817,37 @@ export function BookingPage({ slug }: BookingPageProps) {
                 <label className="text-white text-sm font-semibold mb-2 flex items-center gap-2">
                   <User className="w-4 h-4" /> Choisissez votre coiffeur
                 </label>
-                <div className="grid grid-cols-1 xs:grid-cols-2 sm:grid-cols-2 gap-2">
-                  {barbers.map((b) => (
-                    <button
-                      key={b.id}
-                      onClick={() => setForm(prev => ({ ...prev, barberId: b.id, barberName: b.name }))}
-                      className={`flex items-center gap-2 p-3 rounded-xl border-2 transition text-left ${
-                        form.barberId === b.id
-                          ? 'border-white bg-zinc-800'
-                          : 'border-zinc-700 bg-zinc-900 hover:border-zinc-500'
-                      }`}
-                    >
-                      <div className="w-10 h-10 rounded-full bg-zinc-700 overflow-hidden flex-shrink-0">
-                        {b.photo ? (
-                          <img src={b.photo} alt={b.name} className="w-full h-full object-cover" />
-                        ) : (
-                          <div className="w-full h-full flex items-center justify-center">
-                            <User className="w-5 h-5 text-zinc-500" />
-                          </div>
-                        )}
-                      </div>
-                      <p className="text-white text-xs font-semibold break-words min-w-0">{b.name}</p>
-                    </button>
-                  ))}
-                </div>
+                {availableBarbers.length === 0 ? (
+                  <div className="bg-yellow-500/10 border border-yellow-500/40 rounded-xl p-4 text-center">
+                    <XCircle className="w-6 h-6 text-yellow-400 mx-auto mb-2" />
+                    <p className="text-yellow-300 text-sm">Aucun coiffeur disponible à cette date.</p>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 xs:grid-cols-2 sm:grid-cols-2 gap-2">
+                    {availableBarbers.map((b) => (
+                      <button
+                        key={b.id}
+                        onClick={() => setForm(prev => ({ ...prev, barberId: b.id, barberName: b.name, time: '' }))}
+                        className={`flex items-center gap-2 p-3 rounded-xl border-2 transition text-left ${
+                          form.barberId === b.id
+                            ? 'border-white bg-zinc-800'
+                            : 'border-zinc-700 bg-zinc-900 hover:border-zinc-500'
+                        }`}
+                      >
+                        <div className="w-10 h-10 rounded-full bg-zinc-700 overflow-hidden flex-shrink-0">
+                          {b.photo ? (
+                            <img src={b.photo} alt={b.name} className="w-full h-full object-cover" />
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center">
+                              <User className="w-5 h-5 text-zinc-500" />
+                            </div>
+                          )}
+                        </div>
+                        <p className="text-white text-xs font-semibold break-words min-w-0">{b.name}</p>
+                      </button>
+                    ))}
+                  </div>
+                )}
                 {errors.barberId && <p className="text-red-400 text-xs mt-1">{errors.barberId}</p>}
               </div>
             )}

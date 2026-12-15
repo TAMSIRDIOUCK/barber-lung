@@ -3,7 +3,7 @@ import { useState, useEffect, useRef, useMemo } from 'react';
 import {
   Link2, Check, Copy, User, Phone, Calendar,
   Settings, ToggleLeft, ToggleRight, RefreshCw, Scissors,
-  ExternalLink, X, ChevronLeft,
+  ExternalLink, X, ChevronLeft, ChevronRight,
   Plus, Trash2, AlertTriangle, CheckCircle2, Eye, EyeOff,
   Wallet, Clock, ArrowDownToLine, Lock, XCircle, RotateCcw
 } from 'lucide-react';
@@ -13,6 +13,13 @@ import QRCode from 'qrcode';
 
 interface EventService { id: string; name: string; price: number; }
 interface OpeningHour { open: string; close: string; closed: boolean; }
+interface Barber {
+  id: string;
+  name: string;
+  photo: string | null;
+  user_id: string;
+  opening_hours: Record<string, OpeningHour> | null;
+}
 
 interface BookingSettings {
   id: string;
@@ -135,12 +142,27 @@ const SCANNER_ID = 'qr-scanner-container';
 
 const NET_FEE_RATE = 0.15;
 
+const DEFAULT_HOURS: Record<string, OpeningHour> = {
+  lundi: { open: '09:00', close: '18:00', closed: false },
+  mardi: { open: '09:00', close: '18:00', closed: false },
+  mercredi: { open: '09:00', close: '18:00', closed: false },
+  jeudi: { open: '09:00', close: '18:00', closed: false },
+  vendredi: { open: '09:00', close: '18:00', closed: false },
+  samedi: { open: '09:00', close: '17:00', closed: false },
+  dimanche: { open: '09:00', close: '12:00', closed: true },
+};
+
 export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
-  const [view, setView] = useState<'home' | 'settings'>('home');
+  const [view, setView] = useState<'home' | 'settings' | 'barber-hours'>('home');
 
   const [settings, setSettings] = useState<BookingSettings | null>(null);
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [payoutRequests, setPayoutRequests] = useState<PayoutRequest[]>([]);
+  const [barbers, setBarbers] = useState<Barber[]>([]);
+  const [selectedBarber, setSelectedBarber] = useState<Barber | null>(null);
+  const [barberHours, setBarberHours] = useState<Record<string, OpeningHour>>(DEFAULT_HOURS);
+  const [savingBarber, setSavingBarber] = useState(false);
+
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -179,7 +201,7 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
   const [welcomeMsg, setWelcomeMsg] = useState('');
   const [isActive, setIsActive] = useState(true);
   const [slugError, setSlugError] = useState('');
-  const [salonPhoneError, setSalonPhoneError] = useState(''); // ✅ NOUVEAU : erreur du téléphone
+  const [salonPhoneError, setSalonPhoneError] = useState('');
   const [bookingInterval, setBookingInterval] = useState(90);
   const [advanceDays, setAdvanceDays] = useState(30);
   const [defaultPayoutMode, setDefaultPayoutMode] = useState(PAYOUT_MODES[0].value);
@@ -285,6 +307,17 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
         .order('requested_at', { ascending: false });
 
       setPayoutRequests(p || []);
+
+      // ✅ Récupérer tous les coiffeurs du salon avec leurs horaires
+      const { data: bb, error: bbError } = await supabase
+        .from('barbers')
+        .select('id, name, photo, user_id, opening_hours')
+        .eq('user_id', userId);
+
+      if (bbError) {
+        console.error('Erreur chargement barbers:', bbError);
+      }
+      setBarbers(bb || []);
     } catch (err) {
       console.error(err);
     } finally {
@@ -518,6 +551,13 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
     setOpeningHours(prev => ({ ...prev, [day]: { ...prev[day], [field]: value } }));
   };
 
+  const updateBarberHour = (day: string, field: keyof OpeningHour, value: string | boolean) => {
+    setBarberHours(prev => ({
+      ...prev,
+      [day]: { ...(prev[day] || { open: '09:00', close: '18:00', closed: false }), [field]: value },
+    }));
+  };
+
   const toggleIsActive = async () => {
     if (!settings) {
       alert("⚠️ Enregistrez d'abord les paramètres du salon avant d'activer la page.");
@@ -540,7 +580,6 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
     }
   };
 
-  // ✅ FONCTION handleSave MODIFIÉE : validation du téléphone obligatoire
   const handleSave = async () => {
     setSlugError('');
     setSalonPhoneError('');
@@ -552,7 +591,6 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
       return;
     }
 
-    // ✅ VALIDATION DU NUMÉRO DE TÉLÉPHONE DU SALON (OBLIGATOIRE)
     const cleanSalonPhone = salonPhone.replace(/\D/g, '');
     if (!cleanSalonPhone || cleanSalonPhone.length < 9) {
       setSalonPhoneError('Le numéro de téléphone du salon est obligatoire (9 chiffres sans indicatif).');
@@ -585,7 +623,7 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
         booking_type: 'event',
         default_payout_mode: defaultPayoutMode,
         default_payout_account: defaultPayoutAccount.replace(/\D/g, ''),
-        salon_phone: cleanSalonPhone, // ✅ Numéro obligatoire
+        salon_phone: cleanSalonPhone,
         updated_at: new Date().toISOString(),
       };
 
@@ -624,6 +662,36 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
       alert('❌ Erreur lors de la sauvegarde : ' + (err.message || 'inconnue'));
     } finally {
       setSaving(false);
+    }
+  };
+
+  const openBarberHours = (barber: Barber) => {
+    setSelectedBarber(barber);
+    setBarberHours(barber.opening_hours || DEFAULT_HOURS);
+    setView('barber-hours');
+  };
+
+  const saveBarberHours = async () => {
+    if (!selectedBarber) return;
+    setSavingBarber(true);
+    try {
+      const { error } = await supabase
+        .from('barbers')
+        .update({ opening_hours: barberHours })
+        .eq('id', selectedBarber.id);
+
+      if (error) throw error;
+
+      setBarbers(prev =>
+        prev.map(b => (b.id === selectedBarber.id ? { ...b, opening_hours: barberHours } : b))
+      );
+      alert(`✅ Horaires de ${selectedBarber.name} enregistrés !`);
+      setView('settings');
+    } catch (err: any) {
+      console.error('Erreur sauvegarde horaires coiffeur:', err);
+      alert('❌ Erreur : ' + (err.message || 'inconnue'));
+    } finally {
+      setSavingBarber(false);
     }
   };
 
@@ -763,6 +831,87 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
     );
   }
 
+  // ── Vue horaires d'un coiffeur ──
+  if (view === 'barber-hours' && selectedBarber) {
+    return (
+      <div className="min-h-screen bg-zinc-950 pb-24">
+        <div className="sticky top-0 bg-zinc-950 border-b border-zinc-800 px-4 py-4 flex items-center gap-3 z-10">
+          <button
+            onClick={() => setView('settings')}
+            className="text-zinc-400 hover:text-white transition p-1 -ml-1"
+          >
+            <ChevronLeft className="w-6 h-6" />
+          </button>
+          <h2 className="text-white text-lg font-bold truncate">Horaires de {selectedBarber.name}</h2>
+        </div>
+
+        <div className="max-w-lg mx-auto px-4 pt-4 space-y-4">
+          <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 flex items-center gap-3">
+            <div className="w-12 h-12 rounded-full bg-zinc-700 overflow-hidden flex-shrink-0">
+              {selectedBarber.photo ? (
+                <img src={selectedBarber.photo} alt={selectedBarber.name} className="w-full h-full object-cover" />
+              ) : (
+                <div className="w-full h-full flex items-center justify-center">
+                  <User className="w-6 h-6 text-zinc-500" />
+                </div>
+              )}
+            </div>
+            <div className="min-w-0">
+              <p className="text-white font-bold truncate">{selectedBarber.name}</p>
+              <p className="text-zinc-500 text-xs">Jours et heures de travail personnels</p>
+            </div>
+          </div>
+
+          <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-3">
+            <h3 className="text-white font-bold">Jours et heures d'ouverture</h3>
+            <div className="space-y-2">
+              {DAYS.map(({ key, label }) => (
+                <div key={key} className="flex flex-wrap items-center gap-2">
+                  <div className="w-10 sm:w-12 text-white text-sm font-medium">{label}</div>
+                  <button
+                    onClick={() => updateBarberHour(key, 'closed', !barberHours[key]?.closed)}
+                    className={`shrink-0 px-3 py-1.5 rounded-lg text-xs font-semibold ${
+                      barberHours[key]?.closed
+                        ? 'bg-red-500/20 text-red-400'
+                        : 'bg-emerald-500/20 text-emerald-400'
+                    }`}
+                  >
+                    {barberHours[key]?.closed ? 'Fermé' : 'Ouvert'}
+                  </button>
+                  {!barberHours[key]?.closed && (
+                    <div className="flex items-center gap-2 flex-1 min-w-0 flex-wrap">
+                      <input
+                        type="time"
+                        value={barberHours[key]?.open || '09:00'}
+                        onChange={(e) => updateBarberHour(key, 'open', e.target.value)}
+                        className="bg-zinc-800 border border-zinc-700 rounded-lg px-2 py-1.5 text-white text-xs"
+                      />
+                      <span className="text-zinc-500">-</span>
+                      <input
+                        type="time"
+                        value={barberHours[key]?.close || '18:00'}
+                        onChange={(e) => updateBarberHour(key, 'close', e.target.value)}
+                        className="bg-zinc-800 border border-zinc-700 rounded-lg px-2 py-1.5 text-white text-xs"
+                      />
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <button
+            onClick={saveBarberHours}
+            disabled={savingBarber}
+            className="w-full bg-white text-black font-bold py-3.5 rounded-xl active:scale-[0.98] transition disabled:opacity-50"
+          >
+            {savingBarber ? 'Enregistrement...' : `Enregistrer les horaires de ${selectedBarber.name}`}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   // ── Vue Paramètres ──
   if (view === 'settings') {
     return (
@@ -836,7 +985,6 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
               />
             </div>
 
-            {/* ✅ CHAMP TÉLÉPHONE MODIFIÉ AVEC VALIDATION OBLIGATOIRE */}
             <div>
               <label className="text-zinc-400 text-xs block mb-1">
                 Téléphone du salon <span className="text-red-400">*</span> (obligatoire pour recevoir les SMS de réservation)
@@ -866,6 +1014,55 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
                 Sans indicatif pays (221). Ce numéro est <strong>obligatoire</strong> : il recevra un SMS à chaque réservation confirmée.
               </p>
             </div>
+          </div>
+
+          {/* ✅ NOUVEAU : HORAIRES PAR COIFFEUR */}
+          <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-3">
+            <h3 className="text-white font-bold">Horaires des coiffeurs</h3>
+            <p className="text-zinc-500 text-xs">
+              Sélectionnez un coiffeur pour définir ses jours et heures de travail personnels (indépendants des horaires du salon).
+            </p>
+
+            {barbers.length === 0 ? (
+              <div className="text-center py-4 text-zinc-500 text-sm">
+                Aucun coiffeur enregistré dans ce salon
+              </div>
+            ) : (
+              <div className="space-y-2">
+                {barbers.map(b => {
+                  const hours = b.opening_hours || DEFAULT_HOURS;
+                  const openDays = DAYS.filter(d => hours[d.key] && !hours[d.key].closed);
+                  return (
+                    <button
+                      key={b.id}
+                      onClick={() => openBarberHours(b)}
+                      className="w-full flex items-center justify-between gap-3 bg-zinc-800 hover:bg-zinc-700 rounded-xl p-3 transition text-left"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="w-10 h-10 rounded-full bg-zinc-700 overflow-hidden flex-shrink-0">
+                          {b.photo ? (
+                            <img src={b.photo} alt={b.name} className="w-full h-full object-cover" />
+                          ) : (
+                            <div className="w-full h-full flex items-center justify-center">
+                              <User className="w-5 h-5 text-zinc-500" />
+                            </div>
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-white font-semibold text-sm truncate">{b.name}</p>
+                          <p className="text-zinc-500 text-[11px] truncate">
+                            {openDays.length === 0
+                              ? 'Aucun jour ouvert'
+                              : openDays.map(d => d.label).join(' · ')}
+                          </p>
+                        </div>
+                      </div>
+                      <ChevronRight className="w-4 h-4 text-zinc-400 shrink-0" />
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
 
           <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-3">
@@ -924,7 +1121,10 @@ export function BookingSettingsPage({ userId }: BookingSettingsPageProps) {
           </div>
 
           <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 space-y-3">
-            <h3 className="text-white font-bold">Horaires d'ouverture</h3>
+            <h3 className="text-white font-bold">Horaires d'ouverture du salon</h3>
+            <p className="text-zinc-500 text-xs">
+              Horaires généraux du salon (utilisés par défaut si un coiffeur n'a pas d'horaires personnels).
+            </p>
             <div className="space-y-2">
               {DAYS.map(({ key, label }) => (
                 <div key={key} className="flex flex-wrap items-center gap-2">
