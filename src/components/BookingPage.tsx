@@ -286,7 +286,7 @@ export function BookingPage({ slug }: BookingPageProps) {
       }
       let allSlots = generateTimeSlots(hours.open, hours.close, settings.booking_interval_minutes || 90, 60);
 
-      // ✅ NOUVEAU : Si la date choisie est aujourd'hui, retirer les heures déjà passées
+      // ✅ Si la date choisie est aujourd'hui, retirer les heures déjà passées
       const now = new Date();
       const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
       if (form.date === todayStr) {
@@ -648,7 +648,7 @@ export function BookingPage({ slug }: BookingPageProps) {
 
   return (
     <div className="min-h-screen bg-zinc-950 pb-24">
-      <div className="max-w-lg mx-auto px-4 pt-6">
+      <div className="max-w-lg mx-auto px-3 sm:px-4 pt-6">
         <div className="flex items-center gap-3 mb-6">
           {step === 'pay' ? (
             <button onClick={() => setStep('form')} className="p-2 -ml-2 text-white hover:bg-zinc-800 rounded-lg transition">
@@ -698,12 +698,12 @@ export function BookingPage({ slug }: BookingPageProps) {
                 <label className="text-white text-sm font-semibold mb-2 flex items-center gap-2">
                   <User className="w-4 h-4" /> Choisissez votre coiffeur
                 </label>
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-1 xs:grid-cols-2 sm:grid-cols-2 gap-2">
                   {barbers.map((b) => (
                     <button
                       key={b.id}
                       onClick={() => setForm(prev => ({ ...prev, barberId: b.id, barberName: b.name }))}
-                      className={`flex items-center gap-2 p-3 rounded-xl border-2 transition ${
+                      className={`flex items-center gap-2 p-3 rounded-xl border-2 transition text-left ${
                         form.barberId === b.id
                           ? 'border-white bg-zinc-800'
                           : 'border-zinc-700 bg-zinc-900 hover:border-zinc-500'
@@ -718,7 +718,7 @@ export function BookingPage({ slug }: BookingPageProps) {
                           </div>
                         )}
                       </div>
-                      <p className="text-white text-xs font-semibold text-left break-words">{b.name}</p>
+                      <p className="text-white text-xs font-semibold break-words min-w-0">{b.name}</p>
                     </button>
                   ))}
                 </div>
@@ -726,9 +726,10 @@ export function BookingPage({ slug }: BookingPageProps) {
               </div>
             )}
 
+            {/* ✅ DATE — 100% RESPONSIVE MOBILE */}
             <div>
               <label className="text-white text-sm font-semibold mb-2 flex items-center gap-2">
-                <Calendar className="w-4 h-4" /> Date
+                <Calendar className="w-4 h-4" /> Date du rendez-vous
               </label>
               <input
                 type="date"
@@ -736,7 +737,8 @@ export function BookingPage({ slug }: BookingPageProps) {
                 max={maxDateISO}
                 value={form.date}
                 onChange={(e) => setForm(prev => ({ ...prev, date: e.target.value, time: '' }))}
-                className="w-full bg-zinc-900 border-2 border-zinc-700 text-white rounded-xl px-4 py-3 focus:outline-none focus:border-white transition"
+                className="w-full min-h-[52px] bg-zinc-900 border-2 border-zinc-700 text-white rounded-xl px-4 py-3 text-base sm:text-sm appearance-none focus:outline-none focus:border-white transition"
+                style={{ WebkitAppearance: 'none' }}
               />
               {errors.date && <p className="text-red-400 text-xs mt-1">{errors.date}</p>}
             </div>
@@ -766,7 +768,7 @@ export function BookingPage({ slug }: BookingPageProps) {
                     <p className="text-yellow-300 text-sm">Aucun créneau disponible pour ce coiffeur à cette date.</p>
                   </div>
                 ) : (
-                  <div className="grid grid-cols-4 gap-2">
+                  <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
                     {allSlots.map((slot) => {
                       const isBooked = bookedSlots.includes(slot);
                       return (
@@ -774,7 +776,7 @@ export function BookingPage({ slug }: BookingPageProps) {
                           key={slot}
                           disabled={isBooked}
                           onClick={() => setForm(prev => ({ ...prev, time: slot }))}
-                          className={`py-2.5 rounded-lg text-sm font-semibold transition ${
+                          className={`min-h-[44px] py-2.5 rounded-lg text-sm font-semibold transition ${
                             isBooked
                               ? 'bg-zinc-800 text-zinc-600 cursor-not-allowed line-through'
                               : form.time === slot
@@ -802,7 +804,7 @@ export function BookingPage({ slug }: BookingPageProps) {
                   placeholder="Nom complet"
                   value={form.client_name}
                   onChange={(e) => setForm(prev => ({ ...prev, client_name: e.target.value }))}
-                  className="w-full bg-zinc-900 border-2 border-zinc-700 text-white rounded-xl px-4 py-3 focus:outline-none focus:border-white transition placeholder:text-zinc-600"
+                  className="w-full min-h-[48px] bg-zinc-900 border-2 border-zinc-700 text-white rounded-xl px-4 py-3 text-base sm:text-sm focus:outline-none focus:border-white transition placeholder:text-zinc-600"
                 />
                 {errors.client_name && <p className="text-red-400 text-xs">{errors.client_name}</p>}
                 <input
@@ -810,7 +812,7 @@ export function BookingPage({ slug }: BookingPageProps) {
                   placeholder="Téléphone (ex: 77 000 00 00)"
                   value={form.client_phone}
                   onChange={(e) => setForm(prev => ({ ...prev, client_phone: e.target.value }))}
-                  className="w-full bg-zinc-900 border-2 border-zinc-700 text-white rounded-xl px-4 py-3 focus:outline-none focus:border-white transition placeholder:text-zinc-600"
+                  className="w-full min-h-[48px] bg-zinc-900 border-2 border-zinc-700 text-white rounded-xl px-4 py-3 text-base sm:text-sm focus:outline-none focus:border-white transition placeholder:text-zinc-600"
                 />
                 {errors.client_phone && <p className="text-red-400 text-xs">{errors.client_phone}</p>}
                 <textarea
@@ -818,7 +820,7 @@ export function BookingPage({ slug }: BookingPageProps) {
                   value={form.note}
                   onChange={(e) => setForm(prev => ({ ...prev, note: e.target.value }))}
                   rows={2}
-                  className="w-full bg-zinc-900 border-2 border-zinc-700 text-white rounded-xl px-4 py-3 focus:outline-none focus:border-white transition placeholder:text-zinc-600 resize-none"
+                  className="w-full bg-zinc-900 border-2 border-zinc-700 text-white rounded-xl px-4 py-3 text-base sm:text-sm focus:outline-none focus:border-white transition placeholder:text-zinc-600 resize-none"
                 />
               </div>
             </div>
@@ -832,7 +834,7 @@ export function BookingPage({ slug }: BookingPageProps) {
             <button
               onClick={goToPayment}
               disabled={isDisabled}
-              className="w-full bg-white text-black font-bold py-4 rounded-xl text-base hover:bg-zinc-200 transition disabled:opacity-30 disabled:cursor-not-allowed"
+              className="w-full min-h-[52px] bg-white text-black font-bold py-4 rounded-xl text-base hover:bg-zinc-200 transition disabled:opacity-30 disabled:cursor-not-allowed"
             >
               Continuer vers le paiement
             </button>
@@ -871,7 +873,7 @@ export function BookingPage({ slug }: BookingPageProps) {
                   <button
                     key={m.id}
                     onClick={() => setForm(prev => ({ ...prev, paymentMethod: m.id as any }))}
-                    className={`py-3 rounded-xl border-2 font-bold text-sm transition ${
+                    className={`min-h-[48px] py-3 rounded-xl border-2 font-bold text-sm transition ${
                       form.paymentMethod === m.id
                         ? 'border-white bg-zinc-800 text-white'
                         : 'border-zinc-700 bg-zinc-900 text-zinc-400 hover:border-zinc-500'
@@ -897,7 +899,7 @@ export function BookingPage({ slug }: BookingPageProps) {
             <button
               onClick={handlePay}
               disabled={submitting || !form.paymentMethod}
-              className="w-full bg-white text-black font-bold py-4 rounded-xl text-base hover:bg-zinc-200 transition disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+              className="w-full min-h-[52px] bg-white text-black font-bold py-4 rounded-xl text-base hover:bg-zinc-200 transition disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center gap-2"
             >
               {submitting ? (
                 <>
