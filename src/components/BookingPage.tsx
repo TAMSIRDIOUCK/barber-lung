@@ -77,6 +77,7 @@ export function BookingPage({ slug }: BookingPageProps) {
   const [requestId, setRequestId] = useState<string | null>(null);
   const isSubmittingRef = useRef(false);
   const paymentWindowRef = useRef<Window | null>(null);
+  const smsSentRef = useRef<Set<string>>(new Set());
 
   const formRef = useRef<BookingForm>({
     client_name: '', client_phone: '', eventService: null,
@@ -118,6 +119,26 @@ export function BookingPage({ slug }: BookingPageProps) {
     load();
   }, [slug]);
 
+  // ✅ Envoi SMS fiable (appelé après création de la réservation)
+  const sendConfirmationSMS = async (booking: any) => {
+    if (!booking?.id) return;
+    if (smsSentRef.current.has(booking.id)) return;
+    smsSentRef.current.add(booking.id);
+
+    try {
+      const { error } = await supabase.functions.invoke('send-booking-confirmation', {
+        body: { record: booking },
+      });
+      if (error) {
+        console.error('❌ Erreur send-booking-confirmation:', error);
+      } else {
+        console.log('✅ send-booking-confirmation invoqué pour', booking.ticket_number);
+      }
+    } catch (err) {
+      console.error('❌ Exception send-booking-confirmation:', err);
+    }
+  };
+
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const resumeReq = params.get('request_id');
@@ -127,35 +148,43 @@ export function BookingPage({ slug }: BookingPageProps) {
     setStep('loading');
 
     const loadTicketImmediately = async () => {
+      // 1. Chercher dans bookings (créé par webhook ou background)
       const { data: finalBooking } = await supabase
         .from('bookings').select('*').eq('request_id', resumeReq).maybeSingle();
 
       if (finalBooking) {
         await showTicket(finalBooking);
+        await sendConfirmationSMS(finalBooking);
         return;
       }
 
+      // 2. Sinon, créer la réservation depuis booking_requests
       const { data: request } = await supabase
         .from('booking_requests').select('*').eq('id', resumeReq).maybeSingle();
 
       if (request) {
-        await showTicket({
-          id: request.id,
-          request_id: request.id,
-          ticket_number: `TKT-${Date.now().toString().slice(-8)}`,
-          service_name: request.service_name,
-          service_price: request.service_price,
-          booking_date: request.booking_date,
-          booking_time: request.booking_time,
-          client_name: request.client_name,
-          client_phone: request.client_phone,
-          barber_name: request.barber_name,
-          salon_user_id: request.salon_user_id,
-          status: 'confirmed',
-          is_fallback: true,
-        });
-
-        createBookingInBackground(request);
+        const created = await createBookingInBackground(request);
+        if (created) {
+          await sendConfirmationSMS(created);
+          await showTicket(created);
+        } else {
+          // Fallback ticket avec données de la demande
+          await showTicket({
+            id: request.id,
+            request_id: request.id,
+            ticket_number: `TKT-${Date.now().toString().slice(-8)}`,
+            service_name: request.service_name,
+            service_price: request.service_price,
+            booking_date: request.booking_date,
+            booking_time: request.booking_time,
+            client_name: request.client_name,
+            client_phone: request.client_phone,
+            barber_name: request.barber_name,
+            salon_user_id: request.salon_user_id,
+            status: 'confirmed',
+            is_fallback: true,
+          });
+        }
         return;
       }
 
@@ -195,17 +224,19 @@ export function BookingPage({ slug }: BookingPageProps) {
       if (error) {
         if (error.code === '23505') {
           console.log('La réservation existe déjà (créée par le webhook)');
-        } else {
-          console.error('Erreur création background:', error);
+          const { data: existing } = await supabase
+            .from('bookings').select('*').eq('request_id', request.id).maybeSingle();
+          return existing;
         }
-      } else {
-        console.log('✅ Réservation créée en arrière-plan:', newBooking.ticket_number);
-        supabase.functions.invoke('send-booking-confirmation', {
-          body: { record: newBooking },
-        }).catch((err) => console.error('Erreur SMS:', err));
+        console.error('Erreur création background:', error);
+        return null;
       }
+
+      console.log('✅ Réservation créée en arrière-plan:', newBooking.ticket_number);
+      return newBooking;
     } catch (err) {
       console.error('Erreur createBookingInBackground:', err);
+      return null;
     }
   };
 
@@ -286,7 +317,6 @@ export function BookingPage({ slug }: BookingPageProps) {
       }
       let allSlots = generateTimeSlots(hours.open, hours.close, settings.booking_interval_minutes || 90, 60);
 
-      // ✅ Si la date choisie est aujourd'hui, retirer les heures déjà passées
       const now = new Date();
       const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
       if (form.date === todayStr) {
@@ -300,16 +330,19 @@ export function BookingPage({ slug }: BookingPageProps) {
       let taken: string[] = [];
 
       if (form.barberId) {
+        // ✅ Requête élargie : trouver les réservations du salon à cette date,
+        // puis filtrer par barber_id OU barber_id null
         const { data: bkgs, error } = await supabase
           .from('bookings')
           .select('booking_time, barber_id')
           .eq('salon_user_id', settings.user_id)
           .eq('booking_date', form.date)
-          .eq('barber_id', form.barberId)
           .not('status', 'eq', 'cancelled');
 
         if (error) console.warn('Erreur chargement créneaux:', error.message);
-        taken = (bkgs || []).map(b => normalizeTime(b.booking_time));
+        taken = (bkgs || [])
+          .filter(b => b.barber_id === form.barberId || b.barber_id === null)
+          .map(b => normalizeTime(b.booking_time));
       }
 
       setBookedSlots(taken);
@@ -480,6 +513,8 @@ export function BookingPage({ slug }: BookingPageProps) {
     setForm({ client_name: '', client_phone: '', eventService: null, barberId: null, barberName: '', date: '', time: '', note: '', paymentMethod: null });
     setBookingData(null); setStep('form'); setQrCodeUrl(''); setRequestId(null);
     setSubmitError(''); setErrors({});
+    // ✅ Rafraîchir les créneaux après reset pour voir le créneau occupé
+    setTimeout(() => refreshSlots(false), 300);
   };
 
   const allSlots = [...new Set([...availableSlots, ...bookedSlots])].sort();
@@ -726,7 +761,6 @@ export function BookingPage({ slug }: BookingPageProps) {
               </div>
             )}
 
-            {/* ✅ DATE — 100% RESPONSIVE MOBILE */}
             <div>
               <label className="text-white text-sm font-semibold mb-2 flex items-center gap-2">
                 <Calendar className="w-4 h-4" /> Date du rendez-vous
