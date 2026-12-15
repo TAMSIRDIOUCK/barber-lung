@@ -119,7 +119,28 @@ export function BookingPage({ slug }: BookingPageProps) {
     load();
   }, [slug]);
 
-  // ✅ Envoi SMS fiable (appelé après création de la réservation)
+  // ✅ Vérifie si un créneau est déjà réservé pour ce coiffeur/date/heure
+  const isSlotTaken = useCallback(async (date: string, time: string, barberId: string | null) => {
+    if (!settings) return false;
+    let query = supabase
+      .from('bookings')
+      .select('id')
+      .eq('salon_user_id', settings.user_id)
+      .eq('booking_date', date)
+      .eq('booking_time', `${time}:00`)
+      .not('status', 'eq', 'cancelled');
+
+    if (barberId) {
+      query = query.eq('barber_id', barberId);
+    }
+    const { data, error } = await query.limit(1);
+    if (error) {
+      console.warn('Erreur vérification créneau:', error.message);
+      return false;
+    }
+    return (data || []).length > 0;
+  }, [settings]);
+
   const sendConfirmationSMS = async (booking: any) => {
     if (!booking?.id) return;
     if (smsSentRef.current.has(booking.id)) return;
@@ -148,7 +169,6 @@ export function BookingPage({ slug }: BookingPageProps) {
     setStep('loading');
 
     const loadTicketImmediately = async () => {
-      // 1. Chercher dans bookings (créé par webhook ou background)
       const { data: finalBooking } = await supabase
         .from('bookings').select('*').eq('request_id', resumeReq).maybeSingle();
 
@@ -158,7 +178,6 @@ export function BookingPage({ slug }: BookingPageProps) {
         return;
       }
 
-      // 2. Sinon, créer la réservation depuis booking_requests
       const { data: request } = await supabase
         .from('booking_requests').select('*').eq('id', resumeReq).maybeSingle();
 
@@ -168,7 +187,6 @@ export function BookingPage({ slug }: BookingPageProps) {
           await sendConfirmationSMS(created);
           await showTicket(created);
         } else {
-          // Fallback ticket avec données de la demande
           await showTicket({
             id: request.id,
             request_id: request.id,
@@ -305,6 +323,7 @@ export function BookingPage({ slug }: BookingPageProps) {
     }
   };
 
+  // ✅ Charge les créneaux pris pour ce salon à cette date (tous coiffeurs)
   const refreshSlots = useCallback(async (silent = false) => {
     if (!form.date || !settings) return;
     if (!silent) setLoadingSlots(true);
@@ -317,6 +336,7 @@ export function BookingPage({ slug }: BookingPageProps) {
       }
       let allSlots = generateTimeSlots(hours.open, hours.close, settings.booking_interval_minutes || 90, 60);
 
+      // Retirer les heures passées si on est aujourd'hui
       const now = new Date();
       const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
       if (form.date === todayStr) {
@@ -329,24 +349,40 @@ export function BookingPage({ slug }: BookingPageProps) {
 
       let taken: string[] = [];
 
-      if (form.barberId) {
-        // ✅ Requête élargie : trouver les réservations du salon à cette date,
-        // puis filtrer par barber_id OU barber_id null
-        const { data: bkgs, error } = await supabase
-          .from('bookings')
-          .select('booking_time, barber_id')
-          .eq('salon_user_id', settings.user_id)
-          .eq('booking_date', form.date)
-          .not('status', 'eq', 'cancelled');
+      // ✅ On récupère TOUTES les réservations du salon à cette date
+      // (pas seulement celles du coiffeur sélectionné)
+      const { data: bkgs, error } = await supabase
+        .from('bookings')
+        .select('booking_time, barber_id')
+        .eq('salon_user_id', settings.user_id)
+        .eq('booking_date', form.date)
+        .not('status', 'eq', 'cancelled');
 
-        if (error) console.warn('Erreur chargement créneaux:', error.message);
-        taken = (bkgs || [])
-          .filter(b => b.barber_id === form.barberId || b.barber_id === null)
-          .map(b => normalizeTime(b.booking_time));
-      }
+      if (error) console.warn('Erreur chargement créneaux:', error.message);
+
+      // Un créneau est bloqué si :
+      // - une réservation existe pour CE coiffeur à cette heure
+      // - OU une réservation existe sans coiffeur (barber_id null) à cette heure
+      // - OU (si la contrainte unique_booking_slot est sur salon/date/heure) une réservation existe tout court
+      const rows = bkgs || [];
+      taken = rows
+        .filter(b =>
+          !form.barberId ||
+          b.barber_id === form.barberId ||
+          b.barber_id === null ||
+          true // ← bloque aussi si un autre coiffeur a pris le créneau (contrainte salon/date/heure)
+        )
+        .map(b => normalizeTime(b.booking_time));
+
+      // ⚠️ Si vous voulez autoriser 2 coiffeurs différents à la même heure,
+      // remplacez le filtre ci-dessus par :
+      // .filter(b => !form.barberId || b.barber_id === form.barberId || b.barber_id === null)
+
+      taken = [...new Set(taken)];
 
       setBookedSlots(taken);
       setAvailableSlots(allSlots.filter(s => !taken.includes(s)));
+
       if (form.time && (taken.includes(form.time) || !allSlots.includes(form.time))) {
         setForm(prev => ({ ...prev, time: '' }));
       }
@@ -382,12 +418,25 @@ export function BookingPage({ slug }: BookingPageProps) {
     return Object.keys(e).length === 0;
   };
 
-  const goToPayment = () => {
+  // ✅ Vérifie que le créneau est encore libre avant de passer au paiement
+  const goToPayment = async () => {
     if (!validate() || !settings) return;
     if (subscription && !subscription.isActive) {
       setSubmitError('⛔ Les réservations sont désactivées pour ce salon (abonnement inactif).');
       return;
     }
+
+    setLoadingSlots(true);
+    const taken = await isSlotTaken(form.date, form.time, form.barberId);
+    setLoadingSlots(false);
+
+    if (taken) {
+      setSubmitError('⛔ Ce créneau vient d\'être réservé par un autre client. Veuillez en choisir un autre.');
+      await refreshSlots(false);
+      setForm(prev => ({ ...prev, time: '' }));
+      return;
+    }
+
     setStep('pay');
   };
 
@@ -400,6 +449,16 @@ export function BookingPage({ slug }: BookingPageProps) {
     if (!sub.isActive) {
       setSubmitError(`⛔ Les réservations sont désactivées pour ce salon.`);
       setStep('form');
+      return;
+    }
+
+    // ✅ Double vérification avant paiement
+    const taken = await isSlotTaken(form.date, form.time, form.barberId);
+    if (taken) {
+      setSubmitError('⛔ Ce créneau vient d\'être réservé. Veuillez en choisir un autre.');
+      setStep('form');
+      await refreshSlots(false);
+      setForm(prev => ({ ...prev, time: '' }));
       return;
     }
 
@@ -513,13 +572,12 @@ export function BookingPage({ slug }: BookingPageProps) {
     setForm({ client_name: '', client_phone: '', eventService: null, barberId: null, barberName: '', date: '', time: '', note: '', paymentMethod: null });
     setBookingData(null); setStep('form'); setQrCodeUrl(''); setRequestId(null);
     setSubmitError(''); setErrors({});
-    // ✅ Rafraîchir les créneaux après reset pour voir le créneau occupé
     setTimeout(() => refreshSlots(false), 300);
   };
 
   const allSlots = [...new Set([...availableSlots, ...bookedSlots])].sort();
   const noSlots = !!(form.date && form.barberId && availableSlots.length === 0 && !loadingSlots);
-  const isDisabled = submitting || (form.date && noSlots) || (!form.barberId && barbers.length > 0) || !form.time;
+  const isDisabled = submitting || loadingSlots || (form.date && noSlots) || (!form.barberId && barbers.length > 0) || !form.time;
 
   const formatCFA = (v: number) => v.toLocaleString('fr-FR') + ' CFA';
 
