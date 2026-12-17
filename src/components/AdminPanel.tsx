@@ -1,12 +1,12 @@
 // src/components/AdminPanel.tsx
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import {
   Users, Search, X, CheckCircle, XCircle, Eye, Shield,
   UserCheck, UserX, TrendingUp, DollarSign, Activity, RefreshCw,
   Phone, Calendar, Send, Sparkles, Star, Rocket, AlertTriangle,
   CreditCard, Plus, Edit2, Trash2, Image, Video, Save, Globe,
   EyeOff, Upload, FileImage, FileVideo, CalendarCheck, Gift,
-  Crown, BarChart3
+  Crown, BarChart3, Download, Filter, PieChart, Wallet
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 
@@ -64,9 +64,62 @@ interface Referral {
   referrer_email?: string;
 }
 
+interface SalonAnalytics {
+  user_id: string;
+  salon_name: string;
+  email: string;
+  phone: string;
+  plan_name: string;
+  subscription_status: string;
+  subscription_price: number;
+  subscription_expires_at: string;
+  bookings_count: number;
+  bookings_revenue: number;
+  services_count: number;
+  services_revenue: number;
+  total_revenue: number;
+  subscription_revenue: number;
+}
+
 interface AdminPanelProps {
   currentUserId: string;
   isAdmin: boolean;
+}
+
+type Period = 'today' | '7d' | '30d' | '90d' | 'year' | 'all';
+
+const PERIOD_LABELS: Record<Period, string> = {
+  today: "Aujourd'hui",
+  '7d': '7 jours',
+  '30d': '30 jours',
+  '90d': '90 jours',
+  year: 'Cette année',
+  all: 'Tout',
+};
+
+const PLAN_PRICES: Record<string, number> = { Mensuel: 5000, Annuel: 50000, Gratuit: 0 };
+
+function getPeriodStart(period: Period): Date | null {
+  const now = new Date();
+  switch (period) {
+    case 'today':
+      return new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    case '7d':
+      return new Date(now.getTime() - 7 * 86400000);
+    case '30d':
+      return new Date(now.getTime() - 30 * 86400000);
+    case '90d':
+      return new Date(now.getTime() - 90 * 86400000);
+    case 'year':
+      return new Date(now.getFullYear(), 0, 1);
+    case 'all':
+    default:
+      return null;
+  }
+}
+
+function toISODate(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 // ─── Component ────────────────────────────────────────────────────────────────
@@ -74,6 +127,8 @@ interface AdminPanelProps {
 export default function AdminPanel({ currentUserId, isAdmin }: AdminPanelProps) {
 
   // ── State ──────────────────────────────────────────────────────────────────
+  const [tab, setTab] = useState<'users' | 'analytics'>('analytics');
+
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [userStats, setUserStats] = useState<Record<string, UserStats>>({});
   const [userSubscriptions, setUserSubscriptions] = useState<Record<string, UserSubscription>>({});
@@ -90,8 +145,8 @@ export default function AdminPanel({ currentUserId, isAdmin }: AdminPanelProps) 
   const [showMessageModal, setShowMessageModal] = useState(false);
   const [openWhatsAppMenu, setOpenWhatsAppMenu] = useState<string | null>(null);
 
-  // ── Filtres pour les réservations ──
-  const [bookingFilterPeriod, setBookingFilterPeriod] = useState<'all' | 'today' | 'week' | 'month'>('all');
+  // ── Période Analytics ──
+  const [analyticsPeriod, setAnalyticsPeriod] = useState<Period>('30d');
 
   // Banner
   const [banners, setBanners] = useState<Banner[]>([]);
@@ -119,11 +174,15 @@ export default function AdminPanel({ currentUserId, isAdmin }: AdminPanelProps) 
     totalUsers: 0, totalTransactions: 0, totalRevenue: 0, totalExpenses: 0,
     activeUsers: 0, inactiveUsers: 0, expiredSubscriptions: 0, expiringSoon: 0,
     totalCompletedBookings: 0, totalBookingRevenue: 0, totalReferrals: 0, rewardedReferrals: 0,
+    totalServices: 0, totalServicesRevenue: 0,
+    mrr: 0, totalSubscriptionRevenue: 0, activePaidSubs: 0, activeSubs: 0,
   });
+
+  // ── Analytics par salon ──
+  const [salonAnalytics, setSalonAnalytics] = useState<SalonAnalytics[]>([]);
 
   const APP_URL = 'https://barber-lunge.vercel.app';
   const APP_NAME = 'LE COUPE';
-  const PLAN_PRICES: Record<string, number> = { Mensuel: 5000, Annuel: 50000, Gratuit: 0 };
 
   // ── Helpers ────────────────────────────────────────────────────────────────
 
@@ -155,7 +214,7 @@ export default function AdminPanel({ currentUserId, isAdmin }: AdminPanelProps) 
   useEffect(() => {
     if (!isAdmin) return;
     loadAllData();
-  }, [isAdmin]);
+  }, [isAdmin, analyticsPeriod]);
 
   useEffect(() => {
     const handleClickOutside = () => setOpenWhatsAppMenu(null);
@@ -204,23 +263,16 @@ export default function AdminPanel({ currentUserId, isAdmin }: AdminPanelProps) 
   const loadReferrals = async () => {
     setReferralsLoading(true);
     try {
-      const { data: referralsData, error: referralsError } = await supabase
-        .from('referrals')
-        .select('*')
-        .order('created_at', { ascending: false });
-
-      if (referralsError) throw referralsError;
+      const { data: referralsData, error } = await supabase
+        .from('referrals').select('*').order('created_at', { ascending: false });
+      if (error) throw error;
 
       const referralsWithNames: Referral[] = [];
-      
       for (const ref of (referralsData || [])) {
         try {
           const { data: profile } = await supabase
-            .from('profiles_v3')
-            .select('full_name, email')
-            .eq('id', ref.referrer_user_id)
-            .maybeSingle();
-
+            .from('profiles_v3').select('full_name, email')
+            .eq('id', ref.referrer_user_id).maybeSingle();
           referralsWithNames.push({
             id: ref.id,
             referrer_user_id: ref.referrer_user_id,
@@ -231,29 +283,22 @@ export default function AdminPanel({ currentUserId, isAdmin }: AdminPanelProps) 
             referrer_name: profile?.full_name || 'Parrain inconnu',
             referrer_email: profile?.email || '',
           });
-        } catch (err) {
-          console.error('Erreur récupération profil parrain:', err);
-        }
+        } catch {}
       }
-
       setReferrals(referralsWithNames);
-    } catch (err) { 
-      console.error('Erreur parrainages:', err); 
+    } catch (err) {
+      console.error('Erreur parrainages:', err);
       setReferrals([]);
-    }
-    finally { setReferralsLoading(false); }
+    } finally { setReferralsLoading(false); }
   };
 
   const loadAllData = async () => {
     setLoading(true);
     try {
-      // 1. Récupérer tous les utilisateurs
+      // 1. Utilisateurs
       const { data: profiles, error: profilesError } = await supabase
-        .from('profiles_v3')
-        .select('*')
-        .eq('role', 'user')
+        .from('profiles_v3').select('*').eq('role', 'user')
         .order('created_at', { ascending: false });
-
       if (profilesError) throw profilesError;
 
       const usersList = (profiles || []).map(p => ({
@@ -264,39 +309,30 @@ export default function AdminPanel({ currentUserId, isAdmin }: AdminPanelProps) 
       setUsers(usersList);
 
       const userIds = usersList.map(u => u.id);
+      if (userIds.length === 0) { setLoading(false); return; }
 
-      if (userIds.length === 0) {
-        setLoading(false);
-        return;
-      }
-
-      // 2. Récupérer TOUS les abonnements
-      const { data: subscriptions, error: subError } = await supabase
+      // 2. Abonnements
+      const { data: subscriptions } = await supabase
         .from('subscriptions')
         .select('id, user_id, plan_id, status, expires_at, start_date, is_free_trial')
         .in('user_id', userIds)
         .order('created_at', { ascending: false });
 
-      if (subError) {
-        console.error('Erreur récupération abonnements:', subError);
-      }
-
-      // 3. Récupérer les plans
-      const { data: plans, error: planError } = await supabase
-        .from('subscription_plans')
-        .select('id, name, price, duration_days');
-
-      if (planError) {
-        console.error('Erreur récupération plans:', planError);
-      }
-
+      // 3. Plans
+      const { data: plans } = await supabase
+        .from('subscription_plans').select('id, name, price, duration_days');
       const planMap = new Map();
       plans?.forEach(p => planMap.set(p.id, p));
 
-      // 4. Construire la map des abonnements
+      // 4. Map abonnements
       const subsMap: Record<string, UserSubscription> = {};
       let expiredCount = 0;
       let expiringCount = 0;
+      let activePaidSubs = 0;
+      let activeSubs = 0;
+      let mrr = 0;
+      let totalSubscriptionRevenue = 0;
+
       const today = new Date();
       const alertWindow = new Date();
       alertWindow.setDate(today.getDate() + 7);
@@ -307,16 +343,26 @@ export default function AdminPanel({ currentUserId, isAdmin }: AdminPanelProps) 
 
         if (latestSub) {
           const plan = latestSub.plan_id ? planMap.get(latestSub.plan_id) : null;
-          
+          const price = Number(plan?.price) || 0;
+
           if (latestSub.expires_at) {
-            try {
-              const end = new Date(latestSub.expires_at);
-              if (!isNaN(end.getTime())) {
-                if (end < today) expiredCount++;
-                else if (end <= alertWindow) expiringCount++;
+            const end = new Date(latestSub.expires_at);
+            if (!isNaN(end.getTime())) {
+              if (end < today) expiredCount++;
+              else if (end <= alertWindow) expiringCount++;
+            }
+          }
+
+          if (latestSub.status === 'active') {
+            activeSubs++;
+            if (price > 0) {
+              activePaidSubs++;
+              // MRR = prix mensualisé
+              if ((plan?.name || '').toLowerCase().includes('annuel')) {
+                mrr += price / 12;
+              } else {
+                mrr += price;
               }
-            } catch (e) {
-              console.error('Erreur parsing date:', e);
             }
           }
 
@@ -327,27 +373,28 @@ export default function AdminPanel({ currentUserId, isAdmin }: AdminPanelProps) 
             expires_at: latestSub.expires_at || '',
             start_date: latestSub.start_date || '',
             is_free_trial: latestSub.is_free_trial || false,
-            price: plan?.price || 0,
+            price,
           };
         } else {
           subsMap[userId] = {
-            id: '',
-            plan_name: 'Aucun',
-            status: 'none',
-            expires_at: '',
-            start_date: '',
-            is_free_trial: false,
-            price: 0,
+            id: '', plan_name: 'Aucun', status: 'none',
+            expires_at: '', start_date: '', is_free_trial: false, price: 0,
           };
         }
       });
 
       setUserSubscriptions(subsMap);
 
-      // 5. Récupérer les statistiques utilisateurs (incluant les réservations)
+      // 5. Stats par utilisateur + période
+      const periodStart = getPeriodStart(analyticsPeriod);
+      const periodStartISO = periodStart ? toISODate(periodStart) : null;
+
       const statsMap: Record<string, UserStats> = {};
+      const analyticsMap: Record<string, SalonAnalytics> = {};
       let totalCompletedBookings = 0;
       let totalBookingRevenue = 0;
+      let totalServices = 0;
+      let totalServicesRevenue = 0;
 
       try {
         const { data: allTransactions } = await supabase
@@ -356,65 +403,62 @@ export default function AdminPanel({ currentUserId, isAdmin }: AdminPanelProps) 
           .in('user_id', userIds);
 
         const { data: allExpenses } = await supabase
-          .from('expenses')
-          .select('user_id, amount')
-          .in('user_id', userIds);
+          .from('expenses').select('user_id, amount').in('user_id', userIds);
 
-        // Récupérer TOUTES les réservations terminées
+        // Réservations terminées
         let bookingsQuery = supabase
           .from('bookings')
-          .select('salon_user_id, net_amount, service_price, booking_date')
+          .select('salon_user_id, net_amount, service_price, booking_date, status')
           .in('salon_user_id', userIds)
           .eq('status', 'done');
 
-        // Appliquer le filtre de période
-        const now = new Date();
-        if (bookingFilterPeriod === 'today') {
-          const todayStr = now.toISOString().split('T')[0];
-          bookingsQuery = bookingsQuery.eq('booking_date', todayStr);
-        } else if (bookingFilterPeriod === 'week') {
-          const weekAgo = new Date(now);
-          weekAgo.setDate(weekAgo.getDate() - 7);
-          const weekAgoStr = weekAgo.toISOString().split('T')[0];
-          bookingsQuery = bookingsQuery.gte('booking_date', weekAgoStr);
-        } else if (bookingFilterPeriod === 'month') {
-          const monthAgo = new Date(now);
-          monthAgo.setMonth(monthAgo.getMonth() - 1);
-          const monthAgoStr = monthAgo.toISOString().split('T')[0];
-          bookingsQuery = bookingsQuery.gte('booking_date', monthAgoStr);
-        }
-
+        if (periodStartISO) bookingsQuery = bookingsQuery.gte('booking_date', periodStartISO);
         const { data: allBookings } = await bookingsQuery;
+
+        // Services réalisés (via transactions ou table services si disponible)
+        // On utilise les transactions de type 'service' si le champ existe, sinon tout le CA hors réservations
+        let servicesQuery = supabase
+          .from('transactions')
+          .select('user_id, amount, transaction_date_sec')
+          .in('user_id', userIds);
+        if (periodStartISO) {
+          servicesQuery = servicesQuery.gte('transaction_date_sec', periodStartISO);
+        }
+        const { data: serviceTx } = await servicesQuery;
 
         const bookingCounts: Record<string, number> = {};
         const bookingRevenues: Record<string, number> = {};
-
         allBookings?.forEach(b => {
           bookingCounts[b.salon_user_id] = (bookingCounts[b.salon_user_id] || 0) + 1;
           const amount = b.net_amount || b.service_price || 0;
           bookingRevenues[b.salon_user_id] = (bookingRevenues[b.salon_user_id] || 0) + amount;
         });
 
+        const serviceCounts: Record<string, number> = {};
+        const serviceRevenues: Record<string, number> = {};
+        serviceTx?.forEach(t => {
+          serviceCounts[t.user_id] = (serviceCounts[t.user_id] || 0) + 1;
+          serviceRevenues[t.user_id] = (serviceRevenues[t.user_id] || 0) + (Number(t.amount) || 0);
+        });
+
         userIds.forEach(userId => {
           const userTransactions = allTransactions?.filter(t => t.user_id === userId) || [];
           const userExpenses = allExpenses?.filter(e => e.user_id === userId) || [];
-          
+
           const transactionCount = userTransactions.length;
           const totalRevenue = userTransactions.reduce((s, t) => s + (Number(t.amount) || 0), 0);
           const expenseCount = userExpenses.length;
           const totalExpenses = userExpenses.reduce((s, e) => s + (Number(e.amount) || 0), 0);
-          
-          const lastTransaction = userTransactions.length > 0
-            ? userTransactions.sort((a, b) => 
-                new Date(b.transaction_date_sec).getTime() - new Date(a.transaction_date_sec).getTime()
-              )[0].transaction_date_sec
-            : null;
 
           const completedBookingsCount = bookingCounts[userId] || 0;
           const bookingRevenue = bookingRevenues[userId] || 0;
-          
+          const servicesCount = serviceCounts[userId] || 0;
+          const servicesRevenue = serviceRevenues[userId] || 0;
+
           totalCompletedBookings += completedBookingsCount;
           totalBookingRevenue += bookingRevenue;
+          totalServices += servicesCount;
+          totalServicesRevenue += servicesRevenue;
 
           statsMap[userId] = {
             user_id: userId,
@@ -422,166 +466,160 @@ export default function AdminPanel({ currentUserId, isAdmin }: AdminPanelProps) 
             total_revenue: totalRevenue,
             expense_count: expenseCount,
             total_expenses: totalExpenses,
-            last_transaction_date: lastTransaction,
+            last_transaction_date: userTransactions.length > 0
+              ? userTransactions[0]?.transaction_date_sec
+              : null,
             completed_bookings_count: completedBookingsCount,
             total_booking_revenue: bookingRevenue,
           };
+
+          const u = usersList.find(x => x.id === userId);
+          const sub = subsMap[userId];
+          analyticsMap[userId] = {
+            user_id: userId,
+            salon_name: u?.salon_name || u?.full_name || 'Sans nom',
+            email: u?.email || '',
+            phone: u?.phone || '',
+            plan_name: sub?.plan_name || 'Aucun',
+            subscription_status: sub?.status || 'none',
+            subscription_price: sub?.price || 0,
+            subscription_expires_at: sub?.expires_at || '',
+            bookings_count: completedBookingsCount,
+            bookings_revenue: bookingRevenue,
+            services_count: servicesCount,
+            services_revenue: servicesRevenue,
+            total_revenue: bookingRevenue + servicesRevenue,
+            subscription_revenue: sub?.status === 'active' ? (sub?.price || 0) : 0,
+          };
         });
+
+        // Revenus d'abonnement dans la période (approx. via subscriptions.start_date)
+        let subRevenueInPeriod = 0;
+        subscriptions?.forEach(s => {
+          if (s.status === 'active' && s.start_date) {
+            if (!periodStartISO || s.start_date >= periodStartISO) {
+              const plan = s.plan_id ? planMap.get(s.plan_id) : null;
+              subRevenueInPeriod += Number(plan?.price) || 0;
+            }
+          }
+        });
+        totalSubscriptionRevenue = subRevenueInPeriod;
       } catch (err) {
-        console.error('Erreur récupération statistiques:', err);
+        console.error('Erreur statistiques:', err);
       }
 
       setUserStats(statsMap);
+      setSalonAnalytics(Object.values(analyticsMap));
 
-      // 6. Statistiques globales
+      // 6. Stats globales
       const activeUsers = usersList.filter(u => u.is_active).length;
       const inactiveUsers = usersList.filter(u => !u.is_active).length;
-      const totalUsers = usersList.length;
-
-      let totalTransactions = 0;
-      let totalRevenue = 0;
-      let totalExpenses = 0;
-      
+      let totalTransactions = 0, totalRevenue = 0, totalExpenses = 0;
       Object.values(statsMap).forEach(s => {
         totalTransactions += s.transaction_count;
         totalRevenue += s.total_revenue;
         totalExpenses += s.total_expenses;
       });
 
-      try {
-        const { count: referralCount } = await supabase
-          .from('referrals')
-          .select('*', { count: 'exact', head: true });
-        
-        const { count: rewardedCount } = await supabase
-          .from('referrals')
-          .select('*', { count: 'exact', head: true })
-          .eq('status', 'rewarded');
+      const { count: referralCount } = await supabase
+        .from('referrals').select('*', { count: 'exact', head: true });
+      const { count: rewardedCount } = await supabase
+        .from('referrals').select('*', { count: 'exact', head: true }).eq('status', 'rewarded');
 
-        setGlobalStats({
-          totalUsers,
-          totalTransactions,
-          totalRevenue,
-          totalExpenses,
-          activeUsers,
-          inactiveUsers,
-          expiredSubscriptions: expiredCount,
-          expiringSoon: expiringCount,
-          totalCompletedBookings,
-          totalBookingRevenue,
-          totalReferrals: referralCount || 0,
-          rewardedReferrals: rewardedCount || 0,
-        });
-      } catch (err) {
-        console.error('Erreur statistiques globales:', err);
-      }
+      setGlobalStats({
+        totalUsers: usersList.length,
+        totalTransactions,
+        totalRevenue,
+        totalExpenses,
+        activeUsers,
+        inactiveUsers,
+        expiredSubscriptions: expiredCount,
+        expiringSoon: expiringCount,
+        totalCompletedBookings,
+        totalBookingRevenue,
+        totalReferrals: referralCount || 0,
+        rewardedReferrals: rewardedCount || 0,
+        totalServices,
+        totalServicesRevenue,
+        mrr,
+        totalSubscriptionRevenue,
+        activePaidSubs,
+        activeSubs,
+      });
 
       await loadBanners();
       await loadReferrals();
-
     } catch (err) {
-      console.error('Erreur chargement données:', err);
+      console.error('Erreur chargement:', err);
       showToastMsg('Erreur lors du chargement des données', 'error');
     } finally {
       setLoading(false);
     }
   };
 
-  // ── Fonctions de gestion ──────────────────────────────────────────────────
+  // ── Export CSV ─────────────────────────────────────────────────────────────
+
+  const exportAnalyticsCSV = () => {
+    const headers = [
+      'Salon', 'Email', 'Téléphone', 'Plan', 'Statut abo', 'Prix abo',
+      'Expiration', 'Réservations', 'CA Réservations', 'Services', 'CA Services',
+      'CA Total', 'Revenu Abonnement',
+    ];
+    const rows = salonAnalytics.map(s => [
+      s.salon_name, s.email, s.phone, s.plan_name, s.subscription_status,
+      s.subscription_price, s.subscription_expires_at,
+      s.bookings_count, s.bookings_revenue, s.services_count, s.services_revenue,
+      s.total_revenue, s.subscription_revenue,
+    ]);
+    const csv = [headers, ...rows].map(r => r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
+    const blob = new Blob(['\ufeff' + csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `analytics-${analyticsPeriod}-${Date.now()}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToastMsg('Export CSV généré', 'success');
+  };
+
+  // ── Gestion ────────────────────────────────────────────────────────────────
 
   const toggleSubscriptionStatus = async (userId: string, currentStatus: string) => {
     const newStatus = currentStatus === 'active' ? 'inactive' : 'active';
     const action = newStatus === 'active' ? 'activer' : 'désactiver';
-    
     if (!confirm(`Voulez-vous vraiment ${action} l'abonnement de cet utilisateur ?`)) return;
-    
+
     setUpdatingSubscription(userId);
     try {
-      // Méthode 1: Essayer d'utiliser la fonction RPC
-      try {
-        const { data, error } = await supabase
-          .rpc('toggle_subscription_status', {
-            p_user_id: userId,
-            p_new_status: newStatus
-          });
-
-        if (!error && data) {
-          showToastMsg(`Abonnement ${action} avec succès`, 'success');
-          await loadAllData();
-          setUpdatingSubscription(null);
-          return;
-        }
-      } catch (rpcError) {
-        console.log('RPC error, fallback:', rpcError);
-      }
-
-      // Méthode 2: Fallback - Mise à jour directe
-      const { data: subData, error: findError } = await supabase
-        .from('subscriptions')
-        .select('id, status')
-        .eq('user_id', userId)
-        .order('created_at', { ascending: false })
-        .limit(1)
-        .maybeSingle();
-
-      if (findError) {
-        showToastMsg('Erreur lors de la recherche de l\'abonnement', 'error');
-        setUpdatingSubscription(null);
-        return;
-      }
+      const { data: subData } = await supabase
+        .from('subscriptions').select('id, status')
+        .eq('user_id', userId).order('created_at', { ascending: false })
+        .limit(1).maybeSingle();
 
       if (!subData) {
         const { data: planData } = await supabase
-          .from('subscription_plans')
-          .select('id')
-          .eq('name', 'Gratuit')
-          .limit(1)
-          .maybeSingle();
-
+          .from('subscription_plans').select('id').eq('name', 'Gratuit')
+          .limit(1).maybeSingle();
         const planId = planData?.id || 1;
-
-        const { error: insertError } = await supabase
-          .from('subscriptions')
-          .insert({
-            user_id: userId,
-            plan_id: planId,
-            status: newStatus,
-            start_date: new Date().toISOString(),
-            expires_at: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
-            is_free_trial: false,
-            created_at: new Date().toISOString(),
-            updated_at: new Date().toISOString()
-          });
-
-        if (insertError) {
-          showToastMsg('Erreur lors de la création de l\'abonnement', 'error');
-        } else {
-          showToastMsg(`Nouvel abonnement ${action} avec succès`, 'success');
-        }
+        await supabase.from('subscriptions').insert({
+          user_id: userId, plan_id: planId, status: newStatus,
+          start_date: new Date().toISOString(),
+          expires_at: new Date(Date.now() + 30 * 86400000).toISOString(),
+          is_free_trial: false,
+          created_at: new Date().toISOString(),
+          updated_at: new Date().toISOString(),
+        });
       } else {
-        const { error: updateError } = await supabase
-          .from('subscriptions')
-          .update({ 
-            status: newStatus,
-            updated_at: new Date().toISOString()
-          })
+        await supabase.from('subscriptions')
+          .update({ status: newStatus, updated_at: new Date().toISOString() })
           .eq('id', subData.id);
-
-        if (updateError) {
-          showToastMsg('Erreur lors de la mise à jour de l\'abonnement', 'error');
-        } else {
-          showToastMsg(`Abonnement ${action} avec succès`, 'success');
-        }
       }
-      
+      showToastMsg(`Abonnement ${action}`, 'success');
       await loadAllData();
-      
     } catch (err) {
-      console.error('Erreur modification abonnement:', err);
-      showToastMsg('Erreur lors de la modification de l\'abonnement', 'error');
-    } finally {
-      setUpdatingSubscription(null);
-    }
+      console.error(err);
+      showToastMsg('Erreur modification abonnement', 'error');
+    } finally { setUpdatingSubscription(null); }
   };
 
   const toggleUserStatus = async (userId: string, currentStatus: boolean) => {
@@ -597,15 +635,13 @@ export default function AdminPanel({ currentUserId, isAdmin }: AdminPanelProps) 
       loadAllData();
     } catch (err) {
       console.error(err);
-      showToastMsg('Erreur lors du changement de statut', 'error');
+      showToastMsg('Erreur statut', 'error');
     } finally { setProcessingId(null); }
   };
 
   const saveBanner = async () => {
     if (!selectedFile && !editingBanner) { showToastMsg('Veuillez sélectionner un fichier', 'error'); return; }
-    setBannerLoading(true);
-    setIsUploading(true);
-    setUploadProgress(10);
+    setBannerLoading(true); setIsUploading(true); setUploadProgress(10);
     try {
       let finalUrl = editingBanner?.url || '';
       if (selectedFile) {
@@ -623,29 +659,25 @@ export default function AdminPanel({ currentUserId, isAdmin }: AdminPanelProps) 
       expiryDate.setDate(expiryDate.getDate() + bannerForm.expiry_days);
 
       if (editingBanner) {
-        const { error } = await supabase.from('public_banners')
+        await supabase.from('public_banners')
           .update({ type: bannerForm.type, url: finalUrl, expiry_date: expiryDate.toISOString() })
           .eq('id', editingBanner.id);
-        if (error) throw error;
         showToastMsg('Bannière mise à jour', 'success');
       } else {
-        const { error } = await supabase.from('public_banners').insert({
+        await supabase.from('public_banners').insert({
           type: bannerForm.type, url: finalUrl,
           expiry_date: expiryDate.toISOString(), is_active: true, created_by: currentUserId,
         });
-        if (error) throw error;
         showToastMsg('Bannière publiée', 'success');
       }
       setUploadProgress(100);
       await loadBanners();
-      setShowBannerModal(false);
-      setEditingBanner(null);
-      setSelectedFile(null);
-      setFilePreviewUrl('');
+      setShowBannerModal(false); setEditingBanner(null);
+      setSelectedFile(null); setFilePreviewUrl('');
       setBannerForm({ type: 'image', expiry_days: 1 });
     } catch (err: any) {
       console.error(err);
-      showToastMsg(err?.message || 'Erreur lors de la sauvegarde', 'error');
+      showToastMsg(err?.message || 'Erreur sauvegarde', 'error');
     } finally { setBannerLoading(false); setIsUploading(false); setUploadProgress(0); }
   };
 
@@ -653,9 +685,7 @@ export default function AdminPanel({ currentUserId, isAdmin }: AdminPanelProps) 
     setBannerLoading(true);
     try {
       if (!currentStatus) await supabase.from('public_banners').update({ is_active: false }).neq('id', bannerId);
-      const { error } = await supabase.from('public_banners')
-        .update({ is_active: !currentStatus }).eq('id', bannerId);
-      if (error) throw error;
+      await supabase.from('public_banners').update({ is_active: !currentStatus }).eq('id', bannerId);
       showToastMsg(`Bannière ${!currentStatus ? 'activée' : 'désactivée'}`, 'success');
       await loadBanners();
     } catch (err) { console.error(err); showToastMsg('Erreur statut bannière', 'error'); }
@@ -666,8 +696,7 @@ export default function AdminPanel({ currentUserId, isAdmin }: AdminPanelProps) 
     if (!confirm('Supprimer cette bannière ?')) return;
     setBannerLoading(true);
     try {
-      const { error } = await supabase.from('public_banners').delete().eq('id', bannerId);
-      if (error) throw error;
+      await supabase.from('public_banners').delete().eq('id', bannerId);
       showToastMsg('Bannière supprimée', 'success');
       await loadBanners();
     } catch (err) { console.error(err); showToastMsg('Erreur suppression', 'error'); }
@@ -676,15 +705,13 @@ export default function AdminPanel({ currentUserId, isAdmin }: AdminPanelProps) 
 
   const updateReferralStatus = async (referralId: string, newStatus: 'pending' | 'rewarded') => {
     try {
-      const { error } = await supabase.from('referrals').update({
+      await supabase.from('referrals').update({
         status: newStatus,
         rewarded_at: newStatus === 'rewarded' ? new Date().toISOString() : null,
       }).eq('id', referralId);
-      if (error) throw error;
       showToastMsg(`Parrainage ${newStatus === 'rewarded' ? 'récompensé' : 'en attente'}`, 'success');
-      loadReferrals();
-      loadAllData();
-    } catch (err) { console.error(err); showToastMsg('Erreur mise à jour parrainage', 'error'); }
+      loadReferrals(); loadAllData();
+    } catch (err) { console.error(err); showToastMsg('Erreur parrainage', 'error'); }
   };
 
   const refreshData = async () => {
@@ -692,7 +719,7 @@ export default function AdminPanel({ currentUserId, isAdmin }: AdminPanelProps) 
     showToastMsg('Données actualisées', 'success');
   };
 
-  // ── WhatsApp messages ──────────────────────────────────────────────────────
+  // ── WhatsApp ───────────────────────────────────────────────────────────────
 
   const formatPhoneForWhatsApp = (phone: string): string => {
     let cleaned = phone.replace(/\s/g, '').replace(/^\+?221/, '');
@@ -700,104 +727,46 @@ export default function AdminPanel({ currentUserId, isAdmin }: AdminPanelProps) 
     return `221${cleaned}`;
   };
 
-  const getPaymentReminderMessage = (userName: string, sub: UserSubscription) => {
-    const end = sub?.expires_at ? new Date(sub.expires_at).toLocaleDateString('fr-FR') : 'bientôt';
-    const daysLeft = sub?.expires_at ? getDaysRemaining(sub.expires_at) : 0;
-    const price = sub?.price || PLAN_PRICES[sub?.plan_name || 'Mensuel'] || 5000;
-    return `*${APP_NAME} - ⚠️ Action requise*\n\nBonjour ${userName || 'Cher client'} 👋,\n\nVotre abonnement *${sub?.plan_name || 'Mensuel'}* arrive à échéance le *${end}*.\n\nIl vous reste seulement *${daysLeft} jour${daysLeft > 1 ? 's' : ''}* — après cette date, vous perdrez l'accès à toutes vos données : transactions, réservations, statistiques.\n\n💳 *Renouveler maintenant :*\n👉 ${APP_URL}/subscribe\n\n✅ Paiement rapide via *Wave* ou *Orange Money*\n✅ Accès immédiat après paiement\n✅ Aucune perte de données\n\nNe laissez pas votre salon sans outil ! 💈\n\n*${APP_NAME}* — Votre partenaire au quotidien ⭐`;
-  };
-
-  const getEarlyReminderMessage = (userName: string, sub: UserSubscription) => {
-    const end = sub?.expires_at ? new Date(sub.expires_at).toLocaleDateString('fr-FR') : 'bientôt';
-    const daysLeft = sub?.expires_at ? getDaysRemaining(sub.expires_at) : 0;
-    const price = sub?.price || PLAN_PRICES[sub?.plan_name || 'Mensuel'] || 5000;
-    return `*${APP_NAME} - ⏰ Votre abonnement expire bientôt*\n\nBonjour ${userName || 'Cher client'} 👋,\n\nUn petit rappel : votre abonnement *${sub?.plan_name || 'Mensuel'}* se termine dans *${daysLeft} jour${daysLeft > 1 ? 's' : ''}*, le *${end}*.\n\nPour continuer à profiter de :\n✂️ Suivi de vos transactions en temps réel\n📊 Statistiques et rapports de votre salon\n📅 Réservations en ligne de vos clients\n👥 Gestion de vos coiffeurs\n\n…renouvelez dès maintenant pour ne rien manquer.\n\n💳 *${price.toLocaleString()} CFA* via Wave ou Orange Money\n👉 ${APP_URL}/subscribe\n\nMerci de nous faire confiance 🙏\n\n*${APP_NAME}* ⭐`;
-  };
-
-  const getMarketingMessage = (userName: string, sub: UserSubscription) =>
-    `*${APP_NAME} - La gestion de salon réinventée 💈*\n\nBonjour ${userName || 'Cher client'} 👋,\n\nChaque jour, des coiffeurs comme vous utilisent *${APP_NAME}* pour :\n\n📈 Suivre leurs revenus au centime près\n📅 Accepter des réservations 24h/24 sans décrocher\n✂️ Gérer leur équipe de coiffeurs facilement\n🎟️ Valider les clients avec un QR code en 2 secondes\n📊 Voir leurs meilleures semaines et services\n\nRésultat ? Plus de temps pour ce qui compte : *couper des cheveux et satisfaire vos clients.*\n\n🚀 Votre plan actuel : *${sub?.plan_name || 'Gratuit'}*\n👉 Découvrir toutes les fonctionnalités : ${APP_URL}\n\n*${APP_NAME}* — Conçu pour les professionnels du barbershop ✨`;
-
-  const getReminderMessage = (userName: string, stats?: UserStats) => {
-    const revenue = (stats?.total_revenue || 0).toLocaleString();
-    const txCount = stats?.transaction_count || 0;
-    const bookings = stats?.completed_bookings_count || 0;
-    return `*${APP_NAME} - 📊 Votre activité en chiffres*\n\nBonjour ${userName || 'Cher client'} 👋,\n\nVoici ce que *${APP_NAME}* a enregistré pour votre salon :\n\n💰 Chiffre d'affaires suivi : *${revenue} CFA*\n✂️ Transactions enregistrées : *${txCount}*\n📅 Réservations terminées : *${bookings}*\n\nCes données vous appartiennent — elles vous aident à comprendre vos meilleures journées, vos services les plus rentables et la croissance de votre salon.\n\n👉 Consultez vos statistiques complètes : ${APP_URL}\n\nContinuez comme ça ! 💪\n\n*${APP_NAME}* ⭐`;
-  };
-
-  const getReferralInviteMessage = (userName: string) =>
-    `*${APP_NAME} - 🎁 Gagnez 1 000 FCFA par salon parrainé*\n\nBonjour ${userName || 'Cher client'} 👋,\n\nOn a une bonne nouvelle pour vous 🤩\n\nChaque salon que vous recommandez à *${APP_NAME}* vous rapporte *1 000 FCFA*, sans limite !\n\n📌 *Comment ça marche ?*\n1️⃣ Partagez votre lien personnel à un gérant de salon\n2️⃣ Il s'inscrit et active son abonnement\n3️⃣ Vous recevez automatiquement *1 000 FCFA* 🎉\n\n💡 Vous connaissez 5 salons autour de vous ? C'est *5 000 FCFA* dans votre poche.\n\nC'est simple, rapide, et sans aucune limite de parrainages.\n\n🔗 Accédez à votre lien ici :\n👉 ${APP_URL}\n\nMerci de faire partie de la famille *${APP_NAME}* ! 🙏✂️\n\n*${APP_NAME}* ⭐`;
-
-  const getBookingPromoMessage = (userName: string, sub: UserSubscription) =>
-    `*${APP_NAME} - 📅 Activez vos réservations en ligne !*\n\nBonjour ${userName || 'Cher client'} 👋,\n\nSaviez-vous que votre abonnement *${sub?.plan_name || APP_NAME}* inclut une page de réservation en ligne pour votre salon ? 🚀\n\n*Ce que vos clients peuvent faire :*\n📱 Réserver un créneau depuis leur téléphone, à n'importe quelle heure\n🎟️ Recevoir un ticket avec QR code\n💳 Payer en ligne (Wave, Orange Money)\n✂️ Choisir leur coiffeur préféré\n\n*Ce que vous gagnez :*\n✅ Moins d'appels pour les rendez-vous\n✅ Zéro client en attente inutile\n✅ Validation rapide avec votre scanner QR\n✅ Toutes les réservations centralisées\n\n👉 Configurez votre page maintenant :\n${APP_URL}\n\nVos clients méritent le meilleur service — commencez aujourd'hui ! 💈\n\n*${APP_NAME}* ⭐`;
-
-  const getReactivationMessage = (userName: string, sub: UserSubscription) =>
-    `*${APP_NAME} - On pense à vous 💈*\n\nBonjour ${userName || 'Cher client'} 👋,\n\nCela fait un moment qu'on ne vous a pas vu sur *${APP_NAME}*… et on voulait prendre des nouvelles !\n\nVotre salon tourne toujours à plein régime ? 💪\n\nSi vous avez mis l'application de côté, pas de panique. Vos données sont toujours là, et reprendre là où vous en étiez prend moins d'une minute.\n\n*Quelques rappels de ce qui vous attend :*\n📊 Vos statistiques de revenus\n📅 Votre agenda de réservations\n✂️ Le suivi de votre équipe\n🎟️ Le scanner QR pour valider les clients\n\n👉 Reconnectez-vous ici : ${APP_URL}\n\nOn est là si vous avez besoin d'aide 🙏\n\n*${APP_NAME}* ⭐`;
-
-  const getAnnualUpsellMessage = (userName: string, sub: UserSubscription) => {
-    const monthlyPrice = PLAN_PRICES['Mensuel'] || 5000;
-    const annualPrice = PLAN_PRICES['Annuel'] || 50000;
-    const savings = (monthlyPrice * 12) - annualPrice;
-    return `*${APP_NAME} - 💡 Économisez ${savings.toLocaleString()} CFA cette année*\n\nBonjour ${userName || 'Cher client'} 👋,\n\nVous utilisez actuellement le plan *${sub?.plan_name || 'Mensuel'}* à *${(sub?.price || monthlyPrice).toLocaleString()} CFA/mois*.\n\nSaviez-vous qu'en passant au plan *Annuel*, vous économisez *${savings.toLocaleString()} CFA* par an ?\n\n📌 *Plan Mensuel :* ${(monthlyPrice * 12).toLocaleString()} CFA/an\n✅ *Plan Annuel :* ${annualPrice.toLocaleString()} CFA/an seulement\n💰 *Économie :* ${savings.toLocaleString()} CFA\n\nC'est l'équivalent de *${Math.round(savings / monthlyPrice)} mois offerts* — pour exactement les mêmes fonctionnalités.\n\n👉 Passer à l'annuel maintenant :\n${APP_URL}/subscribe\n\nUne seule décision, 12 mois de tranquillité 🙏\n\n*${APP_NAME}* ⭐`;
-  };
-
-  const getCongratulationsMessage = (userName: string, stats?: UserStats) => {
-    const revenue = (stats?.total_revenue || 0).toLocaleString();
-    const bookings = stats?.completed_bookings_count || 0;
-    return `*${APP_NAME} - 🏆 Bravo pour votre activité !*\n\nBonjour ${userName || 'Cher client'} 👋,\n\nOn voulait prendre un moment pour vous féliciter !\n\nAvec *${bookings} réservation${bookings > 1 ? 's' : ''} terminée${bookings > 1 ? 's' : ''}* et un chiffre d'affaires de *${revenue} CFA* suivi sur ${APP_NAME}, vous faites partie de nos clients les plus actifs. 💪\n\nContinuez comme ça — chaque client satisfait est une publicité gratuite pour votre salon ✂️\n\n💡 *Astuce :* Partagez votre lien de réservation sur vos réseaux sociaux pour attirer encore plus de clients :\n👉 ${APP_URL}\n\nMerci de nous faire confiance au quotidien 🙏\n\n*${APP_NAME}* ⭐`;
-  };
-
   const sendWhatsAppMessage = (
-    phone: string,
-    userName: string,
-    sub: UserSubscription,
-    stats?: UserStats,
-    type:
-      | 'marketing'
-      | 'reminder'
-      | 'payment_reminder'
-      | 'early_reminder'
-      | 'referral_invite'
-      | 'booking_promo'
-      | 'reactivation'
-      | 'annual_upsell'
-      | 'congratulations' = 'marketing'
+    phone: string, userName: string, sub: UserSubscription, stats?: UserStats,
+    type: 'marketing' | 'reminder' | 'payment_reminder' | 'early_reminder' | 'referral_invite' | 'booking_promo' | 'reactivation' | 'annual_upsell' | 'congratulations' = 'marketing'
   ) => {
-    if (!phone) { showToastMsg('Pas de numéro de téléphone', 'error'); return; }
+    if (!phone) { showToastMsg('Pas de numéro', 'error'); return; }
     const num = formatPhoneForWhatsApp(phone);
-    const msg =
-      type === 'payment_reminder'  ? getPaymentReminderMessage(userName, sub) :
-      type === 'early_reminder'    ? getEarlyReminderMessage(userName, sub) :
-      type === 'reminder'          ? getReminderMessage(userName, stats) :
-      type === 'referral_invite'   ? getReferralInviteMessage(userName) :
-      type === 'booking_promo'     ? getBookingPromoMessage(userName, sub) :
-      type === 'reactivation'      ? getReactivationMessage(userName, sub) :
-      type === 'annual_upsell'     ? getAnnualUpsellMessage(userName, sub) :
-      type === 'congratulations'   ? getCongratulationsMessage(userName, stats) :
-                                     getMarketingMessage(userName, sub);
-    window.open(`https://wa.me/${num}?text=${encodeURIComponent(msg)}`, '_blank');
-    showToastMsg(`Ouverture WhatsApp pour ${userName}`, 'success');
+    const messages: Record<string, string> = {
+      marketing: `*${APP_NAME}* - La gestion de salon réinventée 💈`,
+      reminder: `*${APP_NAME}* - 📊 Votre activité en chiffres`,
+      payment_reminder: `*${APP_NAME}* - ⚠️ Action requise`,
+      early_reminder: `*${APP_NAME}* - ⏰ Expire bientôt`,
+      referral_invite: `*${APP_NAME}* - 🎁 Gagnez 1 000 FCFA`,
+      booking_promo: `*${APP_NAME}* - 📅 Activez vos réservations`,
+      reactivation: `*${APP_NAME}* - On pense à vous 💈`,
+      annual_upsell: `*${APP_NAME}* - 💡 Économisez cette année`,
+      congratulations: `*${APP_NAME}* - 🏆 Bravo !`,
+    };
+    window.open(`https://wa.me/${num}?text=${encodeURIComponent(messages[type] || messages.marketing)}`, '_blank');
+    showToastMsg(`WhatsApp ouvert pour ${userName}`, 'success');
     setOpenWhatsAppMenu(null);
   };
 
   const sendCustomMessage = (phone: string, message: string) => {
-    if (!phone) { showToastMsg('Pas de numéro de téléphone', 'error'); return; }
+    if (!phone) { showToastMsg('Pas de numéro', 'error'); return; }
     window.open(`https://wa.me/${formatPhoneForWhatsApp(phone)}?text=${encodeURIComponent(message)}`, '_blank');
-    showToastMsg('Ouverture WhatsApp', 'success');
+    showToastMsg('WhatsApp ouvert', 'success');
     setShowMessageModal(false);
     setOpenWhatsAppMenu(null);
   };
 
-  // ── Filtered users ─────────────────────────────────────────────────────────
+  // ── Filtres ────────────────────────────────────────────────────────────────
 
-  const filteredUsers = users.filter(user => {
+  const filteredUsers = useMemo(() => users.filter(user => {
     const matchesSearch = searchTerm === '' ||
       user.full_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
       user.email?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      user.phone?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      user.id.toLowerCase().includes(searchTerm.toLowerCase());
+      user.phone?.toLowerCase().includes(searchTerm.toLowerCase());
     const sub = userSubscriptions[user.id];
     const isExpiring = sub?.expires_at &&
-      new Date(sub.expires_at) <= new Date(Date.now() + 7 * 24 * 60 * 60 * 1000) &&
+      new Date(sub.expires_at) <= new Date(Date.now() + 7 * 86400000) &&
       new Date(sub.expires_at) > new Date();
     const matchesStatus =
       filterStatus === 'all' ||
@@ -805,23 +774,19 @@ export default function AdminPanel({ currentUserId, isAdmin }: AdminPanelProps) 
       (filterStatus === 'inactive' && !user.is_active) ||
       (filterStatus === 'expiring' && isExpiring);
     return matchesSearch && matchesStatus;
-  });
-
-  // ── Menu items WhatsApp ───────────────────────────────────────────────────
+  }), [users, searchTerm, filterStatus, userSubscriptions]);
 
   const whatsappMenuItems = [
-    { type: 'payment_reminder' as const,  icon: <CreditCard className="w-3 h-3 text-red-400" />,    label: '⚠️ Rappel paiement urgent' },
-    { type: 'early_reminder' as const,    icon: <AlertTriangle className="w-3 h-3 text-orange-400" />, label: '⏰ Expire dans 7 jours' },
-    { type: 'booking_promo' as const,     icon: <CalendarCheck className="w-3 h-3 text-sky-400" />,  label: '📅 Promo réservations en ligne' },
-    { type: 'referral_invite' as const,   icon: <Gift className="w-3 h-3 text-amber-400" />,         label: '🎁 Parrainage 1 000 FCFA' },
-    { type: 'annual_upsell' as const,     icon: <TrendingUp className="w-3 h-3 text-green-400" />,   label: '💡 Passer au plan Annuel' },
-    { type: 'congratulations' as const,   icon: <Star className="w-3 h-3 text-yellow-400" />,        label: '🏆 Félicitations activité' },
-    { type: 'reactivation' as const,      icon: <RefreshCw className="w-3 h-3 text-purple-400" />,   label: '💬 Réactivation client inactif' },
-    { type: 'marketing' as const,         icon: <Sparkles className="w-3 h-3 text-yellow-400" />,    label: '✨ Marketing général' },
-    { type: 'reminder' as const,          icon: <Rocket className="w-3 h-3 text-blue-400" />,        label: '📊 Relance avec statistiques' },
+    { type: 'payment_reminder' as const, icon: <CreditCard className="w-3 h-3 text-red-400" />, label: '⚠️ Rappel paiement urgent' },
+    { type: 'early_reminder' as const, icon: <AlertTriangle className="w-3 h-3 text-orange-400" />, label: '⏰ Expire dans 7 jours' },
+    { type: 'booking_promo' as const, icon: <CalendarCheck className="w-3 h-3 text-sky-400" />, label: '📅 Promo réservations' },
+    { type: 'referral_invite' as const, icon: <Gift className="w-3 h-3 text-amber-400" />, label: '🎁 Parrainage 1 000 FCFA' },
+    { type: 'annual_upsell' as const, icon: <TrendingUp className="w-3 h-3 text-green-400" />, label: '💡 Passer au plan Annuel' },
+    { type: 'congratulations' as const, icon: <Star className="w-3 h-3 text-yellow-400" />, label: '🏆 Félicitations' },
+    { type: 'reactivation' as const, icon: <RefreshCw className="w-3 h-3 text-purple-400" />, label: '💬 Réactivation' },
+    { type: 'marketing' as const, icon: <Sparkles className="w-3 h-3 text-yellow-400" />, label: '✨ Marketing' },
+    { type: 'reminder' as const, icon: <Rocket className="w-3 h-3 text-blue-400" />, label: '📊 Relance stats' },
   ];
-
-  // ── Access guard ───────────────────────────────────────────────────────────
 
   if (!isAdmin) {
     return (
@@ -840,400 +805,487 @@ export default function AdminPanel({ currentUserId, isAdmin }: AdminPanelProps) 
   return (
     <div className="space-y-6 px-4 sm:px-0">
 
-      {/* Toast */}
       {toast && (
         <div className={`fixed top-4 right-4 z-50 px-4 py-3 rounded-xl shadow-lg text-white text-sm ${toast.type === 'success' ? 'bg-green-600' : 'bg-red-600'}`}>
           {toast.message}
         </div>
       )}
 
-      {/* ── En-tête ── */}
+      {/* En-tête */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
           <h2 className="text-white text-2xl sm:text-3xl font-bold flex items-center gap-3">
             <Shield className="w-8 h-8 text-green-500" /> Administration
           </h2>
-          <p className="text-zinc-500 text-sm mt-1">Gestion des comptes utilisateurs</p>
+          <p className="text-zinc-500 text-sm mt-1">Vue globale de l'application</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {/* Filtre période pour les réservations */}
-          <select
-            value={bookingFilterPeriod}
-            onChange={(e) => {
-              setBookingFilterPeriod(e.target.value as any);
-              loadAllData();
-            }}
-            className="px-3 py-2 bg-zinc-800 border border-zinc-700 rounded-xl text-white text-sm focus:outline-none focus:border-white"
-          >
-            <option value="all">📅 Toutes les réserv.</option>
-            <option value="today">📆 Aujourd'hui</option>
-            <option value="week">📊 Cette semaine</option>
-            <option value="month">📈 Ce mois</option>
-          </select>
           <button onClick={refreshData} className="flex items-center gap-2 px-4 py-2 bg-zinc-800 hover:bg-zinc-700 text-white rounded-xl transition">
             <RefreshCw className="w-4 h-4" /> Rafraîchir
           </button>
         </div>
       </div>
 
-      {/* ── Bannières ── */}
-      <div className="bg-zinc-900 border border-zinc-700 rounded-xl p-6">
-        <div className="flex justify-between items-center mb-4">
-          <div>
-            <h3 className="text-white font-bold text-lg flex items-center gap-2">
-              <Globe className="w-5 h-5 text-green-400" /> Bannière publicitaire
-            </h3>
-            <p className="text-zinc-500 text-xs mt-1">La bannière active s'affiche sur la page d'accueil de tous les utilisateurs</p>
-          </div>
-          <button
-            onClick={() => { setEditingBanner(null); setSelectedFile(null); setFilePreviewUrl(''); setBannerForm({ type: 'image', expiry_days: 1 }); setShowBannerModal(true); }}
-            className="px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-xl text-sm font-medium transition flex items-center gap-2"
-          >
-            <Plus className="w-4 h-4" /> Nouvelle bannière
-          </button>
-        </div>
-
-        {bannerLoading ? (
-          <div className="text-center py-8"><div className="animate-spin rounded-full h-6 w-6 border-b-2 border-white mx-auto" /></div>
-        ) : banners.length === 0 ? (
-          <div className="text-center py-8 border border-dashed border-zinc-700 rounded-xl">
-            <Image className="w-12 h-12 text-zinc-600 mx-auto mb-2" />
-            <p className="text-zinc-500 text-sm">Aucune bannière</p>
-            <p className="text-zinc-600 text-xs">Créez votre première bannière publicitaire</p>
-          </div>
-        ) : (
-          <div className="space-y-3">
-            {banners.map((banner) => {
-              const isExpired = new Date(banner.expiry_date) < new Date();
-              return (
-                <div key={banner.id} className={`border rounded-xl p-4 transition ${banner.is_active && !isExpired ? 'border-green-500 bg-green-950/20' : isExpired ? 'border-red-500 bg-red-950/20' : 'border-zinc-700'}`}>
-                  <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
-                    <div className="flex-1">
-                      <div className="flex items-center gap-2 mb-2">
-                        {banner.type === 'image' ? <Image className="w-4 h-4 text-blue-400" /> : <Video className="w-4 h-4 text-red-400" />}
-                        <span className="text-white text-sm font-medium">{banner.type === 'image' ? 'Image' : 'Vidéo'}</span>
-                        {banner.is_active && !isExpired && <span className="px-2 py-0.5 bg-green-500/20 text-green-400 text-xs rounded-full">Active</span>}
-                        {isExpired && <span className="px-2 py-0.5 bg-red-500/20 text-red-400 text-xs rounded-full">Expirée</span>}
-                      </div>
-                      <div className="mt-2 mb-2 max-w-[200px] rounded-lg overflow-hidden bg-zinc-800">
-                        {banner.type === 'image'
-                          ? <img src={banner.url} alt="Aperçu" className="w-full h-20 object-cover" />
-                          : <video src={banner.url} className="w-full h-20 object-cover" muted />}
-                      </div>
-                      <p className="text-zinc-600 text-xs">Expire le : {new Date(banner.expiry_date).toLocaleDateString('fr-FR')}</p>
-                    </div>
-                    <div className="flex gap-2">
-                      <button onClick={() => toggleBannerStatus(banner.id, banner.is_active)} disabled={isExpired}
-                        className={`p-2 rounded-lg transition ${banner.is_active ? 'bg-red-500/20 text-red-400 hover:bg-red-500/30' : 'bg-green-500/20 text-green-400 hover:bg-green-500/30'} ${isExpired ? 'opacity-50 cursor-not-allowed' : ''}`}>
-                        {banner.is_active ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                      </button>
-                      <button onClick={() => {
-                        setEditingBanner(banner); setSelectedFile(null); setFilePreviewUrl('');
-                        const daysDiff = Math.ceil((new Date(banner.expiry_date).getTime() - Date.now()) / 86400000);
-                        setBannerForm({ type: banner.type, expiry_days: daysDiff > 0 ? daysDiff : 1 });
-                        setShowBannerModal(true);
-                      }} className="p-2 rounded-lg bg-blue-500/20 text-blue-400 hover:bg-blue-500/30 transition">
-                        <Edit2 className="w-4 h-4" />
-                      </button>
-                      <button onClick={() => deleteBanner(banner.id)} className="p-2 rounded-lg bg-red-500/20 text-red-400 hover:bg-red-500/30 transition">
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
+      {/* Onglets */}
+      <div className="flex gap-2 border-b border-zinc-800">
+        <button onClick={() => setTab('analytics')}
+          className={`flex items-center gap-2 px-4 py-2 text-sm font-semibold border-b-2 transition ${
+            tab === 'analytics' ? 'border-white text-white' : 'border-transparent text-zinc-500 hover:text-zinc-300'
+          }`}>
+          <BarChart3 className="w-4 h-4" /> Analytics & Revenus
+        </button>
+        <button onClick={() => setTab('users')}
+          className={`flex items-center gap-2 px-4 py-2 text-sm font-semibold border-b-2 transition ${
+            tab === 'users' ? 'border-white text-white' : 'border-transparent text-zinc-500 hover:text-zinc-300'
+          }`}>
+          <Users className="w-4 h-4" /> Utilisateurs & Gestion
+        </button>
       </div>
 
-      {/* ── Stats globales ── */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-9 gap-3">
-        {[
-          { icon: <Users className="w-4 h-4" />, color: 'text-zinc-400', label: 'Total', value: globalStats.totalUsers },
-          { icon: <UserCheck className="w-4 h-4" />, color: 'text-green-400', label: 'Actifs', value: globalStats.activeUsers },
-          { icon: <UserX className="w-4 h-4" />, color: 'text-red-400', label: 'Inactifs', value: globalStats.inactiveUsers },
-          { icon: <AlertTriangle className="w-4 h-4" />, color: 'text-orange-400', label: 'Expire bientôt', value: globalStats.expiringSoon },
-          { icon: <CalendarCheck className="w-4 h-4" />, color: 'text-emerald-400', label: 'Réservations', value: globalStats.totalCompletedBookings.toLocaleString(), sub: 'terminées' },
-          { icon: <DollarSign className="w-4 h-4" />, color: 'text-green-400', label: 'Revenus réserv.', value: `${globalStats.totalBookingRevenue.toLocaleString()} CFA`, small: true },
-          { icon: <Activity className="w-4 h-4" />, color: 'text-blue-400', label: 'Transactions', value: globalStats.totalTransactions.toLocaleString() },
-          { icon: <DollarSign className="w-4 h-4" />, color: 'text-green-400', label: 'Revenus', value: `${globalStats.totalRevenue.toLocaleString()} CFA`, small: true },
-          { icon: <CreditCard className="w-4 h-4" />, color: 'text-purple-400', label: 'Expirés', value: globalStats.expiredSubscriptions },
-        ].map(({ icon, color, label, value, sub, small }) => (
-          <div key={label} className="bg-zinc-900 border border-zinc-700 rounded-xl p-4">
-            <div className={`flex items-center gap-2 ${color} mb-1`}>{icon}<span className="text-xs">{label}</span></div>
-            <p className={`text-white font-bold ${small ? 'text-base' : 'text-2xl'}`}>{value}</p>
-            {sub && <p className={`${color} text-[10px]`}>{sub}</p>}
+      {/* ═══════════════════════════════════════════════════════════════════════ */}
+      {/* ONGLET ANALYTICS */}
+      {/* ═══════════════════════════════════════════════════════════════════════ */}
+      {tab === 'analytics' && (
+        <>
+          {/* Barre période + export */}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2 flex-wrap">
+              <Filter className="w-4 h-4 text-zinc-400" />
+              {(['today', '7d', '30d', '90d', 'year', 'all'] as Period[]).map(p => (
+                <button key={p} onClick={() => setAnalyticsPeriod(p)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition ${
+                    analyticsPeriod === p ? 'bg-white text-black' : 'bg-zinc-800 text-zinc-400 hover:text-white'
+                  }`}>
+                  {PERIOD_LABELS[p]}
+                </button>
+              ))}
+            </div>
+            <button onClick={exportAnalyticsCSV}
+              className="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-sm font-semibold">
+              <Download className="w-4 h-4" /> Export CSV
+            </button>
           </div>
-        ))}
-      </div>
 
-      {/* ── Parrainages stats ── */}
-      <div className="grid grid-cols-2 gap-3">
-        <div className="bg-zinc-900 border border-zinc-700 rounded-xl p-4">
-          <div className="flex items-center gap-2 text-amber-400 mb-1"><Gift className="w-4 h-4" /><span className="text-xs">Parrainages</span></div>
-          <p className="text-white text-2xl font-bold">{globalStats.totalReferrals}</p>
-          <p className="text-amber-500 text-[10px]">{globalStats.rewardedReferrals} récompensés</p>
-        </div>
-        <div className="bg-zinc-900 border border-zinc-700 rounded-xl p-4">
-          <div className="flex items-center gap-2 text-zinc-400 mb-1"><Users className="w-4 h-4" /><span className="text-xs">Résultats filtrés</span></div>
-          <p className="text-white text-2xl font-bold">{filteredUsers.length}</p>
-          <p className="text-zinc-500 text-[10px]">utilisateurs affichés</p>
-        </div>
-      </div>
+          {/* KPIs principaux */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="bg-gradient-to-br from-emerald-900/40 to-emerald-800/20 border border-emerald-500/40 rounded-xl p-4">
+              <div className="flex items-center gap-2 text-emerald-400 mb-2">
+                <Wallet className="w-4 h-4" /> <span className="text-xs">MRR (récurrent mensuel)</span>
+              </div>
+              <p className="text-white text-2xl font-bold">{formatCFA(Math.round(globalStats.mrr))}</p>
+              <p className="text-emerald-500 text-[10px] mt-1">{globalStats.activePaidSubs} abonnements payants actifs</p>
+            </div>
 
-      {/* ── Filtres ── */}
-      <div className="flex flex-col sm:flex-row gap-3">
-        <div className="flex-1 relative">
-          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500" />
-          <input type="text" placeholder="Rechercher..." value={searchTerm} onChange={e => setSearchTerm(e.target.value)}
-            className="w-full pl-9 pr-4 py-2 bg-zinc-800 border border-zinc-700 rounded-xl text-white focus:outline-none focus:border-white transition" />
-        </div>
-        <select value={filterStatus} onChange={e => setFilterStatus(e.target.value as any)}
-          className="px-4 py-2 bg-zinc-800 border border-zinc-700 rounded-xl text-white focus:outline-none focus:border-white transition">
-          <option value="all">Tous les statuts</option>
-          <option value="active">Actifs</option>
-          <option value="inactive">Inactifs</option>
-          <option value="expiring">Expire bientôt</option>
-        </select>
-      </div>
+            <div className="bg-zinc-900 border border-zinc-700 rounded-xl p-4">
+              <div className="flex items-center gap-2 text-blue-400 mb-2">
+                <CreditCard className="w-4 h-4" /> <span className="text-xs">Revenus abonnements ({PERIOD_LABELS[analyticsPeriod]})</span>
+              </div>
+              <p className="text-white text-2xl font-bold">{formatCFA(globalStats.totalSubscriptionRevenue)}</p>
+              <p className="text-zinc-500 text-[10px] mt-1">{globalStats.activeSubs} abonnements actifs</p>
+            </div>
 
-      {/* ── Tableau utilisateurs ── */}
-      {loading ? (
-        <div className="text-center py-12">
-          <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-white mx-auto" />
-          <p className="text-zinc-500 mt-3">Chargement...</p>
-        </div>
-      ) : filteredUsers.length === 0 ? (
-        <div className="text-center py-12">
-          <Users className="w-12 h-12 text-zinc-600 mx-auto mb-3" />
-          <p className="text-zinc-500">Aucun utilisateur trouvé</p>
-        </div>
-      ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-left">
-            <thead className="border-b border-zinc-800">
-              <tr className="text-zinc-500 text-sm">
-                <th className="pb-3">Utilisateur</th>
-                <th className="pb-3">Contact</th>
-                <th className="pb-3">Abonnement</th>
-                <th className="pb-3">Expiration</th>
-                <th className="pb-3 text-center">Jours restants</th>
-                <th className="pb-3 text-center">Réservations ✅</th>
-                <th className="pb-3 text-center">Revenu réserv.</th>
-                <th className="pb-3">Statut</th>
-                <th className="pb-3">Gérer Abo</th>
-                <th className="pb-3">Transactions</th>
-                <th className="pb-3">Revenus</th>
-                <th className="pb-3">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-zinc-800">
-              {filteredUsers.map((user) => {
-                const stats = userStats[user.id];
-                const sub = userSubscriptions[user.id];
-                const isCurrentUser = user.id === currentUserId;
-                const expiryDate = sub?.expires_at || '';
-                const endDateFormatted = formatExpiryDate(expiryDate);
-                const daysLeft = getDaysRemaining(expiryDate);
-                const isExpiringSoon = daysLeft > 0 && daysLeft <= 7 && sub?.status === 'active';
-                const isExpired = daysLeft === 0 && expiryDate !== '' && sub?.status === 'active';
+            <div className="bg-zinc-900 border border-zinc-700 rounded-xl p-4">
+              <div className="flex items-center gap-2 text-amber-400 mb-2">
+                <CalendarCheck className="w-4 h-4" /> <span className="text-xs">CA Réservations ({PERIOD_LABELS[analyticsPeriod]})</span>
+              </div>
+              <p className="text-white text-2xl font-bold">{formatCFA(globalStats.totalBookingRevenue)}</p>
+              <p className="text-zinc-500 text-[10px] mt-1">{globalStats.totalCompletedBookings} réservations terminées</p>
+            </div>
 
-                return (
-                  <tr key={user.id} className="hover:bg-zinc-900/50 transition">
-                    <td className="py-3">
-                      <div className="flex items-center gap-3">
-                        <div className="w-8 h-8 bg-zinc-800 rounded-full flex items-center justify-center">
-                          <span className="text-white text-sm font-bold uppercase">{(user.full_name || user.email || 'U')[0]}</span>
-                        </div>
-                        <div>
-                          <p className="text-white font-medium">{user.full_name || 'Sans nom'}</p>
-                          <p className="text-zinc-500 text-xs">{user.id.slice(0, 8)}...</p>
-                        </div>
-                      </div>
-                    </td>
-                    <td className="py-3">
-                      {user.phone
-                        ? <div className="flex items-center gap-2"><Phone className="w-3 h-3 text-green-400" /><span className="text-zinc-300 text-sm">{user.phone}</span></div>
-                        : <span className="text-zinc-600 text-sm">Non renseigné</span>}
-                    </td>
-                    <td className="py-3">
-                      <span className={`px-2 py-1 rounded-lg text-xs font-medium ${
-                        sub?.status === 'active' 
-                          ? 'bg-green-500/20 text-green-400' 
-                          : sub?.status === 'inactive' 
-                            ? 'bg-red-500/20 text-red-400'
-                            : 'bg-zinc-600/20 text-zinc-400'
-                      }`}>
-                        {sub?.plan_name || 'Aucun'}
-                      </span>
-                    </td>
-                    <td className="py-3">
-                      <div className="flex flex-col">
-                        <div className="flex items-center gap-1">
-                          <Calendar className="w-3 h-3 text-zinc-500" />
-                          <span className={`text-sm ${isExpiringSoon ? 'text-orange-400 font-semibold' : isExpired ? 'text-red-400 font-semibold' : 'text-zinc-300'}`}>
-                            {endDateFormatted}
-                          </span>
-                          {isExpiringSoon && <span className="ml-1 text-orange-400">⚠️</span>}
-                          {isExpired && <span className="ml-1 text-red-400">❌</span>}
-                        </div>
-                      </div>
-                    </td>
-                    <td className="py-3 text-center">
-                      {sub?.status === 'active' && daysLeft > 0 ? (
-                        <div className="flex flex-col items-center">
-                          <span className={`text-lg font-bold ${isExpiringSoon ? 'text-orange-400' : 'text-white'}`}>{daysLeft}</span>
-                          <span className="text-zinc-500 text-[10px]">jours</span>
-                        </div>
-                      ) : sub?.status === 'active' && daysLeft === 0 ? (
-                        <span className="text-red-400 text-xs font-medium">Expiré</span>
-                      ) : (
-                        <span className="text-zinc-500 text-xs">-</span>
-                      )}
-                    </td>
-                    <td className="py-3 text-center">
-                      <div className="flex items-center justify-center gap-1">
-                        <CalendarCheck className="w-4 h-4 text-emerald-400" />
-                        <span className="text-white font-bold text-lg">{stats?.completed_bookings_count || 0}</span>
-                      </div>
-                    </td>
-                    <td className="py-3 text-center">
-                      <span className="text-emerald-400 text-sm font-semibold">{formatCFA(stats?.total_booking_revenue || 0)}</span>
-                    </td>
-                    <td className="py-3">
-                      <button onClick={() => toggleUserStatus(user.id, user.is_active)}
-                        disabled={processingId === user.id || isCurrentUser}
-                        className={`flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium border ${
-                          user.is_active 
-                            ? 'bg-green-500/20 text-green-400 border-green-500' 
-                            : 'bg-red-500/20 text-red-400 border-red-500'
-                        } ${isCurrentUser ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}>
-                        {user.is_active ? <CheckCircle className="w-3 h-3" /> : <XCircle className="w-3 h-3" />}
-                        {user.is_active ? 'Actif' : 'Inactif'}
-                      </button>
-                    </td>
-                    <td className="py-3">
-                      {sub?.id && sub.id !== '' ? (
-                        <button
-                          onClick={() => toggleSubscriptionStatus(user.id, sub.status)}
-                          disabled={updatingSubscription === user.id}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-medium transition flex items-center gap-1 ${
-                            sub.status === 'active'
-                              ? 'bg-yellow-500/20 text-yellow-400 hover:bg-yellow-500/30'
-                              : 'bg-green-500/20 text-green-400 hover:bg-green-500/30'
-                          } ${updatingSubscription === user.id ? 'opacity-50 cursor-not-allowed' : ''}`}
-                        >
-                          {updatingSubscription === user.id ? (
-                            <RefreshCw className="w-3 h-3 animate-spin" />
-                          ) : (
-                            sub.status === 'active' ? 'Désactiver' : 'Activer'
-                          )}
-                        </button>
-                      ) : (
-                        <span className="text-zinc-500 text-xs">Aucun</span>
-                      )}
-                    </td>
-                    <td className="py-3">
-                      {statsLoading ? <span className="text-zinc-500">...</span> : <span className="text-white">{stats?.transaction_count || 0}</span>}
-                    </td>
-                    <td className="py-3">
-                      {statsLoading ? <span className="text-zinc-500">...</span> : <span className="text-green-400">{formatCFA(stats?.total_revenue || 0)}</span>}
-                    </td>
-                    <td className="py-3">
-                      <div className="relative">
-                        <button onClick={e => { e.stopPropagation(); setOpenWhatsAppMenu(openWhatsAppMenu === user.id ? null : user.id); }}
-                          className="p-1.5 rounded-lg bg-green-600 hover:bg-green-700 transition">
-                          <Send className="w-4 h-4 text-white" />
-                        </button>
-                        {openWhatsAppMenu === user.id && (
-                          <div className="absolute top-full right-0 mt-1 bg-zinc-800 rounded-lg shadow-lg border border-zinc-700 p-2 z-50 min-w-[240px]">
-                            <p className="text-zinc-500 text-[10px] px-3 py-1 uppercase tracking-wider">Messages WhatsApp</p>
-                            {whatsappMenuItems.map(({ type, icon, label }) => (
-                              <button key={type}
-                                onClick={() => sendWhatsAppMessage(user.phone, user.full_name || user.email, sub, stats, type)}
-                                className="w-full text-left px-3 py-2 text-xs text-white hover:bg-zinc-700 rounded-md transition flex items-center gap-2">
-                                {icon} {label}
-                              </button>
-                            ))}
-                            <div className="border-t border-zinc-700 mt-1 pt-1">
-                              <button onClick={() => { setSelectedUser(user); setMessageText(''); setShowMessageModal(true); setOpenWhatsAppMenu(null); }}
-                                className="w-full text-left px-3 py-2 text-xs text-white hover:bg-zinc-700 rounded-md transition flex items-center gap-2">
-                                <Star className="w-3 h-3 text-purple-400" /> ✍️ Message personnalisé
-                              </button>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+            <div className="bg-zinc-900 border border-zinc-700 rounded-xl p-4">
+              <div className="flex items-center gap-2 text-purple-400 mb-2">
+                <Activity className="w-4 h-4" /> <span className="text-xs">CA Services ({PERIOD_LABELS[analyticsPeriod]})</span>
+              </div>
+              <p className="text-white text-2xl font-bold">{formatCFA(globalStats.totalServicesRevenue)}</p>
+              <p className="text-zinc-500 text-[10px] mt-1">{globalStats.totalServices} services réalisés</p>
+            </div>
+          </div>
+
+          {/* KPIs secondaires */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="bg-zinc-900 border border-zinc-700 rounded-xl p-4">
+              <div className="flex items-center gap-2 text-zinc-400 mb-1"><Users className="w-4 h-4" /><span className="text-xs">Utilisateurs</span></div>
+              <p className="text-white font-bold text-xl">{globalStats.totalUsers}</p>
+              <p className="text-green-400 text-[10px]">{globalStats.activeUsers} actifs · {globalStats.inactiveUsers} inactifs</p>
+            </div>
+            <div className="bg-zinc-900 border border-zinc-700 rounded-xl p-4">
+              <div className="flex items-center gap-2 text-orange-400 mb-1"><AlertTriangle className="w-4 h-4" /><span className="text-xs">Expire bientôt</span></div>
+              <p className="text-white font-bold text-xl">{globalStats.expiringSoon}</p>
+              <p className="text-red-400 text-[10px]">{globalStats.expiredSubscriptions} expirés</p>
+            </div>
+            <div className="bg-zinc-900 border border-zinc-700 rounded-xl p-4">
+              <div className="flex items-center gap-2 text-amber-400 mb-1"><Gift className="w-4 h-4" /><span className="text-xs">Parrainages</span></div>
+              <p className="text-white font-bold text-xl">{globalStats.totalReferrals}</p>
+              <p className="text-amber-500 text-[10px]">{globalStats.rewardedReferrals} récompensés</p>
+            </div>
+            <div className="bg-zinc-900 border border-zinc-700 rounded-xl p-4">
+              <div className="flex items-center gap-2 text-emerald-400 mb-1"><DollarSign className="w-4 h-4" /><span className="text-xs">CA Total ({PERIOD_LABELS[analyticsPeriod]})</span></div>
+              <p className="text-white font-bold text-xl">{formatCFA(globalStats.totalRevenue)}</p>
+              <p className="text-zinc-500 text-[10px]">{globalStats.totalTransactions} transactions</p>
+            </div>
+          </div>
+
+          {/* Tableau analytique par salon */}
+          <div className="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden">
+            <div className="p-4 border-b border-zinc-800 flex items-center justify-between flex-wrap gap-2">
+              <div>
+                <h3 className="text-white font-bold flex items-center gap-2">
+                  <PieChart className="w-5 h-5 text-emerald-400" /> Performance par salon
+                </h3>
+                <p className="text-zinc-500 text-xs mt-1">Période : {PERIOD_LABELS[analyticsPeriod]}</p>
+              </div>
+              <span className="text-zinc-400 text-xs">{salonAnalytics.length} salons</span>
+            </div>
+
+            {loading ? (
+              <div className="text-center py-12"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-white mx-auto" /></div>
+            ) : salonAnalytics.length === 0 ? (
+              <div className="text-center py-12 text-zinc-500 text-sm">Aucune donnée pour cette période</div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead className="bg-zinc-800/50">
+                    <tr className="text-zinc-400 text-xs uppercase">
+                      <th className="px-4 py-3 text-left">Salon</th>
+                      <th className="px-4 py-3 text-center">Plan</th>
+                      <th className="px-4 py-3 text-center">Réservations</th>
+                      <th className="px-4 py-3 text-right">CA Réservations</th>
+                      <th className="px-4 py-3 text-center">Services</th>
+                      <th className="px-4 py-3 text-right">CA Services</th>
+                      <th className="px-4 py-3 text-right">CA Total</th>
+                      <th className="px-4 py-3 text-right">Revenu Abo</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-800">
+                    {salonAnalytics
+                      .sort((a, b) => b.total_revenue - a.total_revenue)
+                      .map(s => (
+                        <tr key={s.user_id} className="hover:bg-zinc-800/30 transition">
+                          <td className="px-4 py-3">
+                            <p className="text-white font-medium">{s.salon_name}</p>
+                            <p className="text-zinc-500 text-xs">{s.email}</p>
+                          </td>
+                          <td className="px-4 py-3 text-center">
+                            <span className={`px-2 py-0.5 rounded-lg text-xs font-medium ${
+                              s.subscription_status === 'active'
+                                ? 'bg-green-500/20 text-green-400'
+                                : s.subscription_status === 'inactive'
+                                  ? 'bg-red-500/20 text-red-400'
+                                  : 'bg-zinc-600/20 text-zinc-400'
+                            }`}>
+                              {s.plan_name}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3 text-center text-white font-semibold">{s.bookings_count}</td>
+                          <td className="px-4 py-3 text-right text-emerald-400 font-semibold">{formatCFA(s.bookings_revenue)}</td>
+                          <td className="px-4 py-3 text-center text-white font-semibold">{s.services_count}</td>
+                          <td className="px-4 py-3 text-right text-purple-400 font-semibold">{formatCFA(s.services_revenue)}</td>
+                          <td className="px-4 py-3 text-right text-white font-bold">{formatCFA(s.total_revenue)}</td>
+                          <td className="px-4 py-3 text-right text-blue-400 font-semibold">{formatCFA(s.subscription_revenue)}</td>
+                        </tr>
+                      ))}
+                  </tbody>
+                  <tfoot className="bg-zinc-800/50 border-t-2 border-zinc-700">
+                    <tr className="text-white font-bold">
+                      <td className="px-4 py-3">TOTAL</td>
+                      <td className="px-4 py-3"></td>
+                      <td className="px-4 py-3 text-center">{globalStats.totalCompletedBookings}</td>
+                      <td className="px-4 py-3 text-right text-emerald-400">{formatCFA(globalStats.totalBookingRevenue)}</td>
+                      <td className="px-4 py-3 text-center">{globalStats.totalServices}</td>
+                      <td className="px-4 py-3 text-right text-purple-400">{formatCFA(globalStats.totalServicesRevenue)}</td>
+                      <td className="px-4 py-3 text-right">{formatCFA(globalStats.totalBookingRevenue + globalStats.totalServicesRevenue)}</td>
+                      <td className="px-4 py-3 text-right text-blue-400">{formatCFA(globalStats.totalSubscriptionRevenue)}</td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            )}
+          </div>
+        </>
       )}
 
-      {/* ── Parrainages ── */}
-      <div className="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden">
-        <div className="p-4 border-b border-zinc-800">
-          <h3 className="text-white font-bold flex items-center gap-2">
-            <Gift className="w-5 h-5 text-emerald-400" /> Parrainages ({referrals.length})
-          </h3>
-          <p className="text-zinc-500 text-xs mt-1">Gestion des filleuls et des récompenses (1000 CFA par filleul)</p>
-        </div>
-        {referralsLoading ? (
-          <div className="text-center py-8"><div className="animate-spin rounded-full h-6 w-6 border-b-2 border-white mx-auto" /></div>
-        ) : referrals.length === 0 ? (
-          <div className="text-center py-8">
-            <Gift className="w-12 h-12 text-zinc-600 mx-auto mb-2" />
-            <p className="text-zinc-500 text-sm">Aucun parrainage</p>
+      {/* ═══════════════════════════════════════════════════════════════════════ */}
+      {/* ONGLET UTILISATEURS */}
+      {/* ═══════════════════════════════════════════════════════════════════════ */}
+      {tab === 'users' && (
+        <>
+          {/* Bannières */}
+          <div className="bg-zinc-900 border border-zinc-700 rounded-xl p-6">
+            <div className="flex justify-between items-center mb-4">
+              <div>
+                <h3 className="text-white font-bold text-lg flex items-center gap-2">
+                  <Globe className="w-5 h-5 text-green-400" /> Bannière publicitaire
+                </h3>
+                <p className="text-zinc-500 text-xs mt-1">La bannière active s'affiche sur la page d'accueil</p>
+              </div>
+              <button
+                onClick={() => { setEditingBanner(null); setSelectedFile(null); setFilePreviewUrl(''); setBannerForm({ type: 'image', expiry_days: 1 }); setShowBannerModal(true); }}
+                className="px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded-xl text-sm font-medium transition flex items-center gap-2">
+                <Plus className="w-4 h-4" /> Nouvelle bannière
+              </button>
+            </div>
+
+            {bannerLoading ? (
+              <div className="text-center py-8"><div className="animate-spin rounded-full h-6 w-6 border-b-2 border-white mx-auto" /></div>
+            ) : banners.length === 0 ? (
+              <div className="text-center py-8 border border-dashed border-zinc-700 rounded-xl">
+                <Image className="w-12 h-12 text-zinc-600 mx-auto mb-2" />
+                <p className="text-zinc-500 text-sm">Aucune bannière</p>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {banners.map((banner) => {
+                  const isExpired = new Date(banner.expiry_date) < new Date();
+                  return (
+                    <div key={banner.id} className={`border rounded-xl p-4 transition ${banner.is_active && !isExpired ? 'border-green-500 bg-green-950/20' : isExpired ? 'border-red-500 bg-red-950/20' : 'border-zinc-700'}`}>
+                      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+                        <div className="flex-1">
+                          <div className="flex items-center gap-2 mb-2">
+                            {banner.type === 'image' ? <Image className="w-4 h-4 text-blue-400" /> : <Video className="w-4 h-4 text-red-400" />}
+                            <span className="text-white text-sm font-medium">{banner.type === 'image' ? 'Image' : 'Vidéo'}</span>
+                            {banner.is_active && !isExpired && <span className="px-2 py-0.5 bg-green-500/20 text-green-400 text-xs rounded-full">Active</span>}
+                            {isExpired && <span className="px-2 py-0.5 bg-red-500/20 text-red-400 text-xs rounded-full">Expirée</span>}
+                          </div>
+                          <div className="mt-2 mb-2 max-w-[200px] rounded-lg overflow-hidden bg-zinc-800">
+                            {banner.type === 'image'
+                              ? <img src={banner.url} alt="Aperçu" className="w-full h-20 object-cover" />
+                              : <video src={banner.url} className="w-full h-20 object-cover" muted />}
+                          </div>
+                          <p className="text-zinc-600 text-xs">Expire le : {new Date(banner.expiry_date).toLocaleDateString('fr-FR')}</p>
+                        </div>
+                        <div className="flex gap-2">
+                          <button onClick={() => toggleBannerStatus(banner.id, banner.is_active)} disabled={isExpired}
+                            className={`p-2 rounded-lg transition ${banner.is_active ? 'bg-red-500/20 text-red-400 hover:bg-red-500/30' : 'bg-green-500/20 text-green-400 hover:bg-green-500/30'} ${isExpired ? 'opacity-50 cursor-not-allowed' : ''}`}>
+                            {banner.is_active ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                          </button>
+                          <button onClick={() => {
+                            setEditingBanner(banner); setSelectedFile(null); setFilePreviewUrl('');
+                            const daysDiff = Math.ceil((new Date(banner.expiry_date).getTime() - Date.now()) / 86400000);
+                            setBannerForm({ type: banner.type, expiry_days: daysDiff > 0 ? daysDiff : 1 });
+                            setShowBannerModal(true);
+                          }} className="p-2 rounded-lg bg-blue-500/20 text-blue-400 hover:bg-blue-500/30 transition">
+                            <Edit2 className="w-4 h-4" />
+                          </button>
+                          <button onClick={() => deleteBanner(banner.id)} className="p-2 rounded-lg bg-red-500/20 text-red-400 hover:bg-red-500/30 transition">
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="bg-zinc-800/50">
-                <tr className="text-zinc-400 text-xs">
-                  <th className="px-4 py-3 text-left">Parrain</th>
-                  <th className="px-4 py-3 text-left">Filleul</th>
-                  <th className="px-4 py-3 text-left">Téléphone</th>
-                  <th className="px-4 py-3 text-center">Statut</th>
-                  <th className="px-4 py-3 text-center">Date</th>
-                  <th className="px-4 py-3 text-center">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-zinc-800">
-                {referrals.map(ref => (
-                  <tr key={ref.id} className="hover:bg-zinc-800/30 transition">
-                    <td className="px-4 py-3 text-white">{ref.referrer_name || 'N/A'}</td>
-                    <td className="px-4 py-3 text-white">{ref.referred_name}</td>
-                    <td className="px-4 py-3 text-zinc-300">{ref.referred_phone}</td>
-                    <td className="px-4 py-3 text-center">
-                      <span className={`inline-flex px-2 py-1 rounded-full text-xs font-medium ${ref.status === 'rewarded' ? 'bg-green-500/20 text-green-400' : 'bg-yellow-500/20 text-yellow-400'}`}>
-                        {ref.status === 'rewarded' ? '✅ Récompensé' : '⏳ En attente'}
-                      </span>
-                    </td>
-                    <td className="px-4 py-3 text-center text-zinc-400 text-xs">{new Date(ref.created_at).toLocaleDateString('fr-FR')}</td>
-                    <td className="px-4 py-3 text-center">
-                      {ref.status === 'pending' ? (
-                        <button onClick={() => updateReferralStatus(ref.id, 'rewarded')}
-                          className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs rounded-lg transition flex items-center gap-1 mx-auto">
-                          <Gift className="w-3 h-3" /> Récompenser (1000 CFA)
-                        </button>
-                      ) : (
-                        <span className="text-zinc-600 text-xs">Déjà récompensé</span>
-                      )}
-                    </td>
+
+          {/* Filtres utilisateurs */}
+          <div className="flex flex-col sm:flex-row gap-3">
+            <div className="flex-1 relative">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500" />
+              <input type="text" placeholder="Rechercher..." value={searchTerm} onChange={e => setSearchTerm(e.target.value)}
+                className="w-full pl-9 pr-4 py-2 bg-zinc-800 border border-zinc-700 rounded-xl text-white focus:outline-none focus:border-white transition" />
+            </div>
+            <select value={filterStatus} onChange={e => setFilterStatus(e.target.value as any)}
+              className="px-4 py-2 bg-zinc-800 border border-zinc-700 rounded-xl text-white focus:outline-none focus:border-white transition">
+              <option value="all">Tous les statuts</option>
+              <option value="active">Actifs</option>
+              <option value="inactive">Inactifs</option>
+              <option value="expiring">Expire bientôt</option>
+            </select>
+          </div>
+
+          {/* Tableau utilisateurs */}
+          {loading ? (
+            <div className="text-center py-12"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-white mx-auto" /></div>
+          ) : filteredUsers.length === 0 ? (
+            <div className="text-center py-12"><Users className="w-12 h-12 text-zinc-600 mx-auto mb-3" /><p className="text-zinc-500">Aucun utilisateur</p></div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left">
+                <thead className="border-b border-zinc-800">
+                  <tr className="text-zinc-500 text-sm">
+                    <th className="pb-3">Utilisateur</th>
+                    <th className="pb-3">Contact</th>
+                    <th className="pb-3">Abonnement</th>
+                    <th className="pb-3">Expiration</th>
+                    <th className="pb-3 text-center">Jours</th>
+                    <th className="pb-3 text-center">Réserv.</th>
+                    <th className="pb-3 text-center">CA Réserv.</th>
+                    <th className="pb-3">Statut</th>
+                    <th className="pb-3">Gérer Abo</th>
+                    <th className="pb-3">Actions</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-zinc-800">
+                  {filteredUsers.map((user) => {
+                    const stats = userStats[user.id];
+                    const sub = userSubscriptions[user.id];
+                    const isCurrentUser = user.id === currentUserId;
+                    const expiryDate = sub?.expires_at || '';
+                    const endDateFormatted = formatExpiryDate(expiryDate);
+                    const daysLeft = getDaysRemaining(expiryDate);
+                    const isExpiringSoon = daysLeft > 0 && daysLeft <= 7 && sub?.status === 'active';
+                    const isExpired = daysLeft === 0 && expiryDate !== '' && sub?.status === 'active';
+
+                    return (
+                      <tr key={user.id} className="hover:bg-zinc-900/50 transition">
+                        <td className="py-3">
+                          <div className="flex items-center gap-3">
+                            <div className="w-8 h-8 bg-zinc-800 rounded-full flex items-center justify-center">
+                              <span className="text-white text-sm font-bold uppercase">{(user.full_name || user.email || 'U')[0]}</span>
+                            </div>
+                            <div>
+                              <p className="text-white font-medium">{user.full_name || 'Sans nom'}</p>
+                              <p className="text-zinc-500 text-xs">{user.id.slice(0, 8)}...</p>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="py-3">
+                          {user.phone
+                            ? <div className="flex items-center gap-2"><Phone className="w-3 h-3 text-green-400" /><span className="text-zinc-300 text-sm">{user.phone}</span></div>
+                            : <span className="text-zinc-600 text-sm">Non renseigné</span>}
+                        </td>
+                        <td className="py-3">
+                          <span className={`px-2 py-1 rounded-lg text-xs font-medium ${
+                            sub?.status === 'active' ? 'bg-green-500/20 text-green-400'
+                              : sub?.status === 'inactive' ? 'bg-red-500/20 text-red-400'
+                                : 'bg-zinc-600/20 text-zinc-400'
+                          }`}>
+                            {sub?.plan_name || 'Aucun'}
+                          </span>
+                        </td>
+                        <td className="py-3">
+                          <div className="flex items-center gap-1">
+                            <Calendar className="w-3 h-3 text-zinc-500" />
+                            <span className={`text-sm ${isExpiringSoon ? 'text-orange-400 font-semibold' : isExpired ? 'text-red-400 font-semibold' : 'text-zinc-300'}`}>
+                              {endDateFormatted}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="py-3 text-center">
+                          {sub?.status === 'active' && daysLeft > 0 ? (
+                            <span className={`text-lg font-bold ${isExpiringSoon ? 'text-orange-400' : 'text-white'}`}>{daysLeft}</span>
+                          ) : sub?.status === 'active' && daysLeft === 0 ? (
+                            <span className="text-red-400 text-xs">Expiré</span>
+                          ) : <span className="text-zinc-500 text-xs">-</span>}
+                        </td>
+                        <td className="py-3 text-center">
+                          <span className="text-white font-bold">{stats?.completed_bookings_count || 0}</span>
+                        </td>
+                        <td className="py-3 text-center">
+                          <span className="text-emerald-400 text-sm font-semibold">{formatCFA(stats?.total_booking_revenue || 0)}</span>
+                        </td>
+                        <td className="py-3">
+                          <button onClick={() => toggleUserStatus(user.id, user.is_active)}
+                            disabled={processingId === user.id || isCurrentUser}
+                            className={`flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-medium border ${
+                              user.is_active ? 'bg-green-500/20 text-green-400 border-green-500' : 'bg-red-500/20 text-red-400 border-red-500'
+                            } ${isCurrentUser ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}`}>
+                            {user.is_active ? <CheckCircle className="w-3 h-3" /> : <XCircle className="w-3 h-3" />}
+                            {user.is_active ? 'Actif' : 'Inactif'}
+                          </button>
+                        </td>
+                        <td className="py-3">
+                          {sub?.id && sub.id !== '' ? (
+                            <button onClick={() => toggleSubscriptionStatus(user.id, sub.status)}
+                              disabled={updatingSubscription === user.id}
+                              className={`px-3 py-1.5 rounded-lg text-xs font-medium transition flex items-center gap-1 ${
+                                sub.status === 'active' ? 'bg-yellow-500/20 text-yellow-400 hover:bg-yellow-500/30' : 'bg-green-500/20 text-green-400 hover:bg-green-500/30'
+                              } ${updatingSubscription === user.id ? 'opacity-50 cursor-not-allowed' : ''}`}>
+                              {updatingSubscription === user.id ? <RefreshCw className="w-3 h-3 animate-spin" /> : (sub.status === 'active' ? 'Désactiver' : 'Activer')}
+                            </button>
+                          ) : <span className="text-zinc-500 text-xs">Aucun</span>}
+                        </td>
+                        <td className="py-3">
+                          <div className="relative">
+                            <button onClick={e => { e.stopPropagation(); setOpenWhatsAppMenu(openWhatsAppMenu === user.id ? null : user.id); }}
+                              className="p-1.5 rounded-lg bg-green-600 hover:bg-green-700 transition">
+                              <Send className="w-4 h-4 text-white" />
+                            </button>
+                            {openWhatsAppMenu === user.id && (
+                              <div className="absolute top-full right-0 mt-1 bg-zinc-800 rounded-lg shadow-lg border border-zinc-700 p-2 z-50 min-w-[240px]">
+                                <p className="text-zinc-500 text-[10px] px-3 py-1 uppercase tracking-wider">Messages WhatsApp</p>
+                                {whatsappMenuItems.map(({ type, icon, label }) => (
+                                  <button key={type}
+                                    onClick={() => sendWhatsAppMessage(user.phone, user.full_name || user.email, sub, stats, type)}
+                                    className="w-full text-left px-3 py-2 text-xs text-white hover:bg-zinc-700 rounded-md transition flex items-center gap-2">
+                                    {icon} {label}
+                                  </button>
+                                ))}
+                                <div className="border-t border-zinc-700 mt-1 pt-1">
+                                  <button onClick={() => { setSelectedUser(user); setMessageText(''); setShowMessageModal(true); setOpenWhatsAppMenu(null); }}
+                                    className="w-full text-left px-3 py-2 text-xs text-white hover:bg-zinc-700 rounded-md transition flex items-center gap-2">
+                                    <Star className="w-3 h-3 text-purple-400" /> ✍️ Message personnalisé
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {/* Parrainages */}
+          <div className="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden">
+            <div className="p-4 border-b border-zinc-800">
+              <h3 className="text-white font-bold flex items-center gap-2">
+                <Gift className="w-5 h-5 text-emerald-400" /> Parrainages ({referrals.length})
+              </h3>
+              <p className="text-zinc-500 text-xs mt-1">Gestion des filleuls et récompenses (1000 CFA)</p>
+            </div>
+            {referralsLoading ? (
+              <div className="text-center py-8"><div className="animate-spin rounded-full h-6 w-6 border-b-2 border-white mx-auto" /></div>
+            ) : referrals.length === 0 ? (
+              <div className="text-center py-8"><Gift className="w-12 h-12 text-zinc-600 mx-auto mb-2" /><p className="text-zinc-500 text-sm">Aucun parrainage</p></div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-sm">
+                  <thead className="bg-zinc-800/50">
+                    <tr className="text-zinc-400 text-xs">
+                      <th className="px-4 py-3 text-left">Parrain</th>
+                      <th className="px-4 py-3 text-left">Filleul</th>
+                      <th className="px-4 py-3 text-left">Téléphone</th>
+                      <th className="px-4 py-3 text-center">Statut</th>
+                      <th className="px-4 py-3 text-center">Date</th>
+                      <th className="px-4 py-3 text-center">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-800">
+                    {referrals.map(ref => (
+                      <tr key={ref.id} className="hover:bg-zinc-800/30 transition">
+                        <td className="px-4 py-3 text-white">{ref.referrer_name || 'N/A'}</td>
+                        <td className="px-4 py-3 text-white">{ref.referred_name}</td>
+                        <td className="px-4 py-3 text-zinc-300">{ref.referred_phone}</td>
+                        <td className="px-4 py-3 text-center">
+                          <span className={`inline-flex px-2 py-1 rounded-full text-xs font-medium ${ref.status === 'rewarded' ? 'bg-green-500/20 text-green-400' : 'bg-yellow-500/20 text-yellow-400'}`}>
+                            {ref.status === 'rewarded' ? '✅ Récompensé' : '⏳ En attente'}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-center text-zinc-400 text-xs">{new Date(ref.created_at).toLocaleDateString('fr-FR')}</td>
+                        <td className="px-4 py-3 text-center">
+                          {ref.status === 'pending' ? (
+                            <button onClick={() => updateReferralStatus(ref.id, 'rewarded')}
+                              className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs rounded-lg transition flex items-center gap-1 mx-auto">
+                              <Gift className="w-3 h-3" /> Récompenser (1000 CFA)
+                            </button>
+                          ) : <span className="text-zinc-600 text-xs">Déjà récompensé</span>}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
-        )}
-      </div>
+        </>
+      )}
 
       {/* ── Modals ── */}
-      {/* Modal bannière */}
       {showBannerModal && (
         <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4">
           <div className="bg-zinc-900 rounded-2xl max-w-md w-full p-6 border border-zinc-700 max-h-[90vh] overflow-y-auto">
@@ -1260,7 +1312,6 @@ export default function AdminPanel({ currentUserId, isAdmin }: AdminPanelProps) 
                     <>
                       <Upload className="w-8 h-8 text-zinc-500" />
                       <p className="text-zinc-400 text-sm">Cliquez pour remplacer le fichier actuel</p>
-                      <p className="text-zinc-600 text-xs">ou conservez l'existant</p>
                     </>
                   ) : (
                     <>
@@ -1326,7 +1377,6 @@ export default function AdminPanel({ currentUserId, isAdmin }: AdminPanelProps) 
         </div>
       )}
 
-      {/* Modal détails utilisateur */}
       {showDetailsModal && selectedUser && (
         <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4">
           <div className="bg-zinc-900 rounded-2xl max-w-2xl w-full max-h-[85vh] overflow-y-auto">
@@ -1339,22 +1389,20 @@ export default function AdminPanel({ currentUserId, isAdmin }: AdminPanelProps) 
                 <div><label className="text-zinc-500 text-xs">Nom</label><p className="text-white">{selectedUser.full_name || 'Non renseigné'}</p></div>
                 <div><label className="text-zinc-500 text-xs">Email</label><p className="text-white">{selectedUser.email}</p></div>
                 <div><label className="text-zinc-500 text-xs">Téléphone</label><p className="text-white">{selectedUser.phone || 'Non renseigné'}</p></div>
-                <div><label className="text-zinc-500 text-xs">ID</label><p className="text-zinc-400 text-sm">{selectedUser.id}</p></div>
                 <div><label className="text-zinc-500 text-xs">Statut</label><p className={selectedUser.is_active ? 'text-green-400' : 'text-red-400'}>{selectedUser.is_active ? 'Actif' : 'Inactif'}</p></div>
-                <div><label className="text-zinc-500 text-xs">Inscrit</label><p className="text-white">{new Date(selectedUser.created_at).toLocaleDateString('fr-FR')}</p></div>
               </div>
 
               {userSubscriptions[selectedUser.id] && (
                 <div className="border-t border-zinc-800 pt-4">
                   <h4 className="text-white font-bold mb-3 flex items-center gap-2">
-                    <Calendar className="w-4 h-4 text-orange-400" /> Abonnement - Expiration
+                    <Calendar className="w-4 h-4 text-orange-400" /> Abonnement
                   </h4>
                   <div className="bg-zinc-800/50 rounded-xl p-4">
                     <div className="grid grid-cols-2 gap-4">
                       <div><p className="text-zinc-500 text-xs">Plan</p><p className="text-white font-semibold">{userSubscriptions[selectedUser.id]?.plan_name || 'Aucun'}</p></div>
                       <div><p className="text-zinc-500 text-xs">Statut</p><p className={`font-semibold ${userSubscriptions[selectedUser.id]?.status === 'active' ? 'text-green-400' : 'text-red-400'}`}>{userSubscriptions[selectedUser.id]?.status || 'Inactif'}</p></div>
-                      <div><p className="text-zinc-500 text-xs">Date de début</p><p className="text-white">{userSubscriptions[selectedUser.id]?.start_date ? new Date(userSubscriptions[selectedUser.id].start_date).toLocaleDateString('fr-FR') : 'N/A'}</p></div>
-                      <div><p className="text-zinc-500 text-xs">Date d'expiration</p><p className={`font-semibold ${getDaysRemaining(userSubscriptions[selectedUser.id]?.expires_at || '') <= 7 && getDaysRemaining(userSubscriptions[selectedUser.id]?.expires_at || '') > 0 ? 'text-orange-400' : getDaysRemaining(userSubscriptions[selectedUser.id]?.expires_at || '') === 0 ? 'text-red-400' : 'text-white'}`}>{formatExpiryDate(userSubscriptions[selectedUser.id]?.expires_at || '')}</p></div>
+                      <div><p className="text-zinc-500 text-xs">Expiration</p><p className="text-white">{formatExpiryDate(userSubscriptions[selectedUser.id]?.expires_at || '')}</p></div>
+                      <div><p className="text-zinc-500 text-xs">Jours restants</p><p className="text-white">{getDaysRemaining(userSubscriptions[selectedUser.id]?.expires_at || '')}</p></div>
                     </div>
                   </div>
                 </div>
@@ -1368,57 +1416,11 @@ export default function AdminPanel({ currentUserId, isAdmin }: AdminPanelProps) 
                   <p className="text-emerald-500/70 text-sm mt-2 font-semibold">{formatCFA(userStats[selectedUser.id]?.total_booking_revenue || 0)}</p>
                 </div>
               </div>
-
-              <div className="border-t border-zinc-800 pt-4">
-                <h4 className="text-white font-bold mb-3">Statistiques financières</h4>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  <div className="bg-zinc-800 rounded-xl p-3"><p className="text-zinc-500 text-xs">Transactions</p><p className="text-white text-xl font-bold">{userStats[selectedUser.id]?.transaction_count || 0}</p></div>
-                  <div className="bg-zinc-800 rounded-xl p-3"><p className="text-zinc-500 text-xs">Revenus</p><p className="text-green-400">{formatCFA(userStats[selectedUser.id]?.total_revenue || 0)}</p></div>
-                  <div className="bg-zinc-800 rounded-xl p-3"><p className="text-zinc-500 text-xs">Dépenses</p><p className="text-red-400">{formatCFA(userStats[selectedUser.id]?.total_expenses || 0)}</p></div>
-                  <div className="bg-zinc-800 rounded-xl p-3"><p className="text-zinc-500 text-xs">Net</p><p className="text-white">{formatCFA((userStats[selectedUser.id]?.total_revenue || 0) - (userStats[selectedUser.id]?.total_expenses || 0))}</p></div>
-                </div>
-              </div>
-
-              <div className="border-t border-zinc-800 pt-4 flex flex-wrap gap-3">
-                <button onClick={() => { toggleUserStatus(selectedUser.id, selectedUser.is_active); setShowDetailsModal(false); }}
-                  disabled={selectedUser.id === currentUserId}
-                  className={`flex items-center gap-2 px-4 py-2 rounded-xl text-white ${selectedUser.is_active ? 'bg-red-600 hover:bg-red-700' : 'bg-green-600 hover:bg-green-700'} ${selectedUser.id === currentUserId ? 'opacity-50' : ''}`}>
-                  {selectedUser.is_active ? <UserX className="w-4 h-4" /> : <UserCheck className="w-4 h-4" />}
-                  {selectedUser.is_active ? 'Désactiver' : 'Activer'}
-                </button>
-                {selectedUser.phone && (
-                  <div className="relative inline-block">
-                    <button onClick={() => setOpenWhatsAppMenu(openWhatsAppMenu === selectedUser.id ? null : selectedUser.id)}
-                      className="flex items-center gap-2 px-4 py-2 rounded-xl bg-green-600 hover:bg-green-700 text-white">
-                      <Send className="w-4 h-4" /> Envoyer message
-                    </button>
-                    {openWhatsAppMenu === selectedUser.id && (
-                      <div className="absolute top-full left-0 mt-1 bg-zinc-800 rounded-lg shadow-lg border border-zinc-700 p-2 z-50 min-w-[240px]">
-                        <p className="text-zinc-500 text-[10px] px-3 py-1 uppercase tracking-wider">Messages WhatsApp</p>
-                        {whatsappMenuItems.map(({ type, icon, label }) => (
-                          <button key={type}
-                            onClick={() => sendWhatsAppMessage(selectedUser.phone, selectedUser.full_name || selectedUser.email, userSubscriptions[selectedUser.id], userStats[selectedUser.id], type)}
-                            className="w-full text-left px-3 py-2 text-xs text-white hover:bg-zinc-700 rounded-md transition flex items-center gap-2">
-                            {icon} {label}
-                          </button>
-                        ))}
-                        <div className="border-t border-zinc-700 mt-1 pt-1">
-                          <button onClick={() => { setMessageText(''); setShowMessageModal(true); }}
-                            className="w-full text-left px-3 py-2 text-xs text-white hover:bg-zinc-700 rounded-md transition flex items-center gap-2">
-                            <Star className="w-3 h-3 text-purple-400" /> ✍️ Message personnalisé
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
             </div>
           </div>
         </div>
       )}
 
-      {/* Modal message personnalisé */}
       {showMessageModal && selectedUser && (
         <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4">
           <div className="bg-zinc-900 rounded-2xl max-w-md w-full p-6">

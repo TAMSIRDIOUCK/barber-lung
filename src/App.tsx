@@ -3,7 +3,7 @@ import { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Scissors, TrendingUp, DollarSign, LogOut, Crown, Menu, X,
   Share2, Check, Shield, CalendarCheck, CheckCircle2, Loader, AlertTriangle,
-  Home, KeyRound
+  Home, KeyRound, BarChart3
 } from 'lucide-react';
 import { ServiceSelector } from './components/ServiceSelector';
 import TransactionHistory from './components/TransactionHistory';
@@ -59,12 +59,20 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
   const [ticketNumber, setTicketNumber] = useState<string | null>(null);
   const [showChangePassword, setShowChangePassword] = useState(false);
 
+  // ✅ NOUVEAU : Détection de la route /admin pour accès direct
+  const [isAdminRoute, setIsAdminRoute] = useState(false);
+
   // ✅ Détection de la route /ticket/... pour afficher la TicketPage
   useEffect(() => {
     const path = window.location.pathname;
     const match = path.match(/^\/ticket\/(.+)$/);
     if (match) {
       setTicketNumber(match[1]);
+    }
+
+    // ✅ Détection de /admin
+    if (path === '/admin' || path.startsWith('/admin/')) {
+      setIsAdminRoute(true);
     }
   }, []);
 
@@ -86,7 +94,6 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
     return isActive && isNotExpired;
   }, [authUser]);
 
-  // Message d'alerte
   const renewalAlert = useMemo(() => {
     if (!authUser) return { show: false, message: '' };
 
@@ -148,7 +155,6 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
     return { show: false, message: '' };
   }, [authUser, isBarber]);
 
-  // ✅ SUPPRESSION DE LA PAGE INTERMÉDIAIRE : Détection du retour et rafraîchissement direct
   useEffect(() => {
     const handlePaymentReturn = async () => {
       const path = window.location.pathname;
@@ -160,7 +166,7 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
 
       if (path === '/auth/callback' || isSuccess || subscriptionId || isUnitechpayReturn) {
         window.history.replaceState({}, document.title, '/');
-        window.location.reload(); 
+        window.location.reload();
       } else if (isCancelled || params.get('paiement') === 'annule') {
         window.history.replaceState({}, document.title, '/');
         window.location.reload();
@@ -200,7 +206,6 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
     checkActiveBanner();
   }, []);
 
-  // Chargement sécurisé du rôle et du type pour CHAQUE utilisateur connecté.
   useEffect(() => {
     let cancelled = false;
     setCheckingAdmin(true);
@@ -257,6 +262,15 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
     return () => { cancelled = true; };
   }, [authUser?.id]);
 
+  // ✅ NOUVEAU : Si /admin est détecté et utilisateur admin, on affiche directement la page admin
+  useEffect(() => {
+    if (isAdminRoute && isAdmin && !isBarber && authUser) {
+      setShowPublicHome(false);
+      setBookingSlug(null);
+      setCurrentPage('admin');
+    }
+  }, [isAdminRoute, isAdmin, isBarber, authUser]);
+
   const handleAccountTypeChosen = async (type: AccountType) => {
     if (!authUser?.id || savingAccountType) return;
     setSavingAccountType(true);
@@ -294,7 +308,6 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
     }
   }, [isAuthenticated, authUser]);
 
-  // Protection des pages
   useEffect(() => {
     if (isBarber && (currentPage === 'revenue' || currentPage === 'expenses' || currentPage === 'admin')) {
       setCurrentPage('home');
@@ -401,7 +414,6 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
       })
     : 'N/A';
 
-  // ✅ Si on est sur /ticket/..., on affiche la TicketPage (avant tout le reste)
   if (ticketNumber) {
     return <TicketPage ticketNumber={ticketNumber} />;
   }
@@ -414,7 +426,6 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
     );
   }
 
-  // 🔥 Renouvellement d'abonnement
   if (showRenewPage && authUser && !checkingAdmin && accountType) {
     return (
       <SubscribePage
@@ -470,7 +481,6 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
     );
   }
 
-  // Aucun accès aux écrans Salon/Barber tant que le type n'est pas connu.
   if (!accountType) {
     return (
       <AccountTypeSelect
