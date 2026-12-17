@@ -1,9 +1,9 @@
 // src/App.tsx
-import { useState, useEffect, useMemo, useRef } from 'react';
+import { useState, useEffect, useMemo } from 'react';
 import {
-  Scissors, TrendingUp, DollarSign, LogOut, Crown, Menu, X,
-  Share2, Check, Shield, CalendarCheck, CheckCircle2, Loader, AlertTriangle,
-  Home, KeyRound, BarChart3
+  Scissors, TrendingUp, DollarSign, LogOut,
+  Share2, Check, Shield, CalendarCheck, AlertTriangle,
+  Home, KeyRound
 } from 'lucide-react';
 import { ServiceSelector } from './components/ServiceSelector';
 import TransactionHistory from './components/TransactionHistory';
@@ -20,7 +20,7 @@ import { SubscribePage } from './components/Subscribepage';
 import { AccountTypeSelect } from './components/AccountTypeSelect';
 import { ChangePasswordModal } from './components/ChangePasswordModal';
 import { supabase } from './lib/supabase';
-import { BARBER_PLANS, BARBER_PRICE_TEXT } from './lib/plans';
+import { BARBER_PRICE_TEXT } from './lib/plans';
 import type { AuthUser } from './components/Clientapp';
 import PublicHomePage from './components/PublicHomePage';
 import SalonProfile from './components/SalonProfile';
@@ -36,9 +36,14 @@ interface AppProps {
 }
 
 function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps) {
-  const [currentPage, setCurrentPage] = useState<Page>('home');
+  // ✅ Détection de /admin dès l'initialisation pour éviter tout flash de la page publique
+  const isAdminUrl = useMemo(() => {
+    const p = window.location.pathname;
+    return p === '/admin' || p.startsWith('/admin/');
+  }, []);
+
+  const [currentPage, setCurrentPage] = useState<Page>(isAdminUrl ? 'admin' : 'home');
   const [refreshTrigger, setRefreshTrigger] = useState(0);
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const [salonName] = useState<string>('LE COUPE');
   const [isAdmin, setIsAdmin] = useState(false);
@@ -54,34 +59,23 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
   const [showRenewPage, setShowRenewPage] = useState(false);
   const [redirectToPage, setRedirectToPage] = useState<Page | null>(null);
 
-  const [showPublicHome, setShowPublicHome] = useState(true);
+  // ✅ showPublicHome démarre à false si on est sur /admin
+  const [showPublicHome, setShowPublicHome] = useState(!isAdminUrl);
   const [bookingSlug, setBookingSlug] = useState<string | null>(null);
   const [ticketNumber, setTicketNumber] = useState<string | null>(null);
   const [showChangePassword, setShowChangePassword] = useState(false);
 
-  // ✅ NOUVEAU : Détection de la route /admin pour accès direct
-  const [isAdminRoute, setIsAdminRoute] = useState(false);
-
-  // ✅ Détection de la route /ticket/... pour afficher la TicketPage
+  // ✅ Ticket
   useEffect(() => {
     const path = window.location.pathname;
     const match = path.match(/^\/ticket\/(.+)$/);
-    if (match) {
-      setTicketNumber(match[1]);
-    }
-
-    // ✅ Détection de /admin
-    if (path === '/admin' || path.startsWith('/admin/')) {
-      setIsAdminRoute(true);
-    }
+    if (match) setTicketNumber(match[1]);
   }, []);
 
-  // Rafraichissement toutes les minutes
+  // Tick toutes les minutes
   const [, setTick] = useState(0);
   useEffect(() => {
-    const interval = setInterval(() => {
-      setTick(t => t + 1);
-    }, 60000);
+    const interval = setInterval(() => setTick(t => t + 1), 60000);
     return () => clearInterval(interval);
   }, []);
 
@@ -96,17 +90,11 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
 
   const renewalAlert = useMemo(() => {
     if (!authUser) return { show: false, message: '' };
-
-    const paidFeatures = isBarber
-      ? 'a vos reservations'
-      : 'a vos revenus, depenses et reservations';
+    const paidFeatures = isBarber ? 'a vos reservations' : 'a vos revenus, depenses et reservations';
     const priceInfo = isBarber ? ` Offre Barber : ${BARBER_PRICE_TEXT}.` : '';
 
     if (!authUser.subscription) {
-      return {
-        show: true,
-        message: `Aucun abonnement actif. Souscrivez pour acceder a toutes les fonctionnalites.${priceInfo}`,
-      };
+      return { show: true, message: `Aucun abonnement actif. Souscrivez pour acceder a toutes les fonctionnalites.${priceInfo}` };
     }
 
     const status = (authUser.subscription.status || '').toLowerCase().trim();
@@ -114,44 +102,23 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
 
     let days = 0;
     let hasValidDate = false;
-
     if (expiryStr) {
       try {
         const expiry = new Date(expiryStr);
         if (!isNaN(expiry.getTime())) {
           hasValidDate = true;
-          const now = new Date();
-          const diffMs = expiry.getTime() - now.getTime();
-          days = Math.ceil(diffMs / (1000 * 60 * 60 * 24));
+          days = Math.ceil((expiry.getTime() - Date.now()) / 86400000);
         }
-      } catch {
-        hasValidDate = false;
-      }
+      } catch { hasValidDate = false; }
     }
 
     const isActiveStatus = status === 'active' || status === 'actif';
-
     if (!isActiveStatus || !hasValidDate) {
-      if (!isActiveStatus) {
-        return {
-          show: true,
-          message: `Votre abonnement est inactif. Souscrivez pour acceder a toutes les fonctionnalites.${priceInfo}`,
-        };
-      }
+      if (!isActiveStatus) return { show: true, message: `Votre abonnement est inactif. Souscrivez pour acceder a toutes les fonctionnalites.${priceInfo}` };
       return { show: true, message: 'Votre abonnement doit etre renouvele pour continuer.' };
     }
-
-    if (days <= 0) {
-      return {
-        show: true,
-        message: `Votre abonnement a expire. Renouvelez-le pour acceder ${paidFeatures}.${priceInfo}`,
-      };
-    }
-
-    if (days <= 5) {
-      return { show: true, message: `Votre abonnement expire dans ${days} jour${days > 1 ? 's' : ''}.` };
-    }
-
+    if (days <= 0) return { show: true, message: `Votre abonnement a expire. Renouvelez-le pour acceder ${paidFeatures}.${priceInfo}` };
+    if (days <= 5) return { show: true, message: `Votre abonnement expire dans ${days} jour${days > 1 ? 's' : ''}.` };
     return { show: false, message: '' };
   }, [authUser, isBarber]);
 
@@ -185,19 +152,12 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
           .eq('is_active', true)
           .gte('expiry_date', new Date().toISOString())
           .limit(1);
-
         if (error) {
-          if (error.code === '42P01' || error.code === 'PGRST205' || error.code === 'PGRST116') {
-            console.warn('Table public_banners absente ou inaccessible');
-          } else {
-            console.warn('Erreur banniere:', error.message);
-          }
           setHasActiveBanner(false);
         } else {
           setHasActiveBanner(!!(data && data.length > 0));
         }
-      } catch (err) {
-        console.warn('Exception checkActiveBanner:', err);
+      } catch {
         setHasActiveBanner(false);
       } finally {
         setCheckingBanner(false);
@@ -206,6 +166,7 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
     checkActiveBanner();
   }, []);
 
+  // Chargement profil (role + account_type)
   useEffect(() => {
     let cancelled = false;
     setCheckingAdmin(true);
@@ -222,9 +183,7 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
       try {
         const { data: authData, error: authError } = await supabase.auth.getUser();
         if (authError) throw authError;
-        if (!authData.user || authData.user.id !== authUser.id) {
-          throw new Error('La session utilisateur a changé.');
-        }
+        if (!authData.user || authData.user.id !== authUser.id) throw new Error('Session changée');
 
         const { data, error } = await supabase
           .from('profiles_v3')
@@ -237,15 +196,25 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
         const savedType = data?.account_type;
         const typeConfirmed = data?.account_type_confirmed === true;
         const validType: AccountType | null =
-          typeConfirmed && (savedType === 'salon' || savedType === 'barber')
-            ? savedType
-            : null;
-        setIsAdmin(data?.role === 'admin');
+          typeConfirmed && (savedType === 'salon' || savedType === 'barber') ? savedType : null;
+
+        const adminFlag = data?.role === 'admin';
+        setIsAdmin(adminFlag);
         setAccountType(validType);
+
+        // ✅ Si on est sur /admin et admin → forcer la page admin
+        if (isAdminUrl && adminFlag && validType !== 'barber') {
+          setShowPublicHome(false);
+          setBookingSlug(null);
+          setCurrentPage('admin');
+        }
+
         console.log('[APP] PROFIL SUPABASE :', {
           userId: authUser.id,
           accountType: validType ?? 'NON DÉFINI',
           confirmed: typeConfirmed,
+          isAdmin: adminFlag,
+          isAdminUrl,
         });
       } catch (error) {
         if (cancelled) return;
@@ -260,16 +229,7 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
 
     loadUserProfile();
     return () => { cancelled = true; };
-  }, [authUser?.id]);
-
-  // ✅ NOUVEAU : Si /admin est détecté et utilisateur admin, on affiche directement la page admin
-  useEffect(() => {
-    if (isAdminRoute && isAdmin && !isBarber && authUser) {
-      setShowPublicHome(false);
-      setBookingSlug(null);
-      setCurrentPage('admin');
-    }
-  }, [isAdminRoute, isAdmin, isBarber, authUser]);
+  }, [authUser?.id, isAdminUrl]);
 
   const handleAccountTypeChosen = async (type: AccountType) => {
     if (!authUser?.id || savingAccountType) return;
@@ -283,7 +243,6 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
         .select('id')
         .maybeSingle();
       if (error) throw error;
-
       if (!updated) {
         const { error: upsertError } = await supabase
           .from('profiles_v3')
@@ -300,13 +259,19 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
     }
   };
 
+  // ✅ Authentification : si /admin, on NE bascule PAS sur 'home'
   useEffect(() => {
     if (isAuthenticated && authUser) {
       setShowPublicHome(false);
-      setCurrentPage('home');
       setShowRenewPage(false);
+      if (isAdminUrl) {
+        // On attend le chargement du profil pour savoir si admin
+        setCurrentPage('admin');
+      } else {
+        setCurrentPage('home');
+      }
     }
-  }, [isAuthenticated, authUser]);
+  }, [isAuthenticated, authUser, isAdminUrl]);
 
   useEffect(() => {
     if (isBarber && (currentPage === 'revenue' || currentPage === 'expenses' || currentPage === 'admin')) {
@@ -331,7 +296,6 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
     setBookingSlug(slug);
     setShowPublicHome(false);
     setCurrentPage('booking');
-    setMobileMenuOpen(false);
     setShowRenewPage(false);
   };
 
@@ -340,56 +304,42 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
       setShowPublicHome(true);
       setBookingSlug(null);
       setCurrentPage('home');
-      setMobileMenuOpen(false);
       setShowRenewPage(false);
+      // Si on quitte /admin, on met l'URL à /
+      if (isAdminUrl) window.history.pushState({}, '', '/');
       return;
     }
-
     if (page === 'admin') {
       if (!isAdmin || isBarber) return;
       setShowPublicHome(false);
       setBookingSlug(null);
       setCurrentPage('admin');
-      setMobileMenuOpen(false);
       setShowRenewPage(false);
+      window.history.pushState({}, '', '/admin');
       return;
     }
-
     if (page === 'home') {
-      if (!isAuthenticated || !authUser) {
-        onNavigateToAuth('login');
-        return;
-      }
+      if (!isAuthenticated || !authUser) { onNavigateToAuth('login'); return; }
       setShowPublicHome(false);
       setBookingSlug(null);
       setCurrentPage('home');
-      setMobileMenuOpen(false);
       setShowRenewPage(false);
+      if (isAdminUrl) window.history.pushState({}, '', '/');
       return;
     }
-
-    if (!isAuthenticated || !authUser) {
-      onNavigateToAuth('login');
-      return;
-    }
-
-    if (isBarber && (page === 'revenue' || page === 'expenses')) {
-      return;
-    }
+    if (!isAuthenticated || !authUser) { onNavigateToAuth('login'); return; }
+    if (isBarber && (page === 'revenue' || page === 'expenses')) return;
 
     const isPaidPage = page === 'revenue' || page === 'expenses' || page === 'bookings';
     if (isPaidPage && !hasActiveSubscription) {
       setRedirectToPage(page);
       setShowRenewPage(true);
-      setMobileMenuOpen(false);
       return;
     }
-
     setShowPublicHome(false);
     setBookingSlug(null);
     setShowRenewPage(false);
     setCurrentPage(page);
-    setMobileMenuOpen(false);
   };
 
   const handleNavigateToLogin = () => onNavigateToAuth('login');
@@ -407,12 +357,6 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
       }
     } catch {}
   };
-
-  const expiryDate = authUser?.subscription?.expires_at
-    ? new Date(authUser.subscription.expires_at).toLocaleDateString('fr-FR', {
-        day: '2-digit', month: 'short', year: 'numeric'
-      })
-    : 'N/A';
 
   if (ticketNumber) {
     return <TicketPage ticketNumber={ticketNumber} />;
@@ -436,12 +380,8 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
         onAccountTypeChosen={handleAccountTypeChosen}
         onSubscribed={() => {
           setShowRenewPage(false);
-          if (redirectToPage) {
-            setCurrentPage(redirectToPage);
-            setRedirectToPage(null);
-          } else {
-            setCurrentPage('home');
-          }
+          setCurrentPage(redirectToPage || 'home');
+          setRedirectToPage(null);
           window.location.reload();
         }}
         onNavigateToPage={navigateToPage}
@@ -451,7 +391,16 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
     );
   }
 
-  if (showPublicHome) {
+  // ✅ Si on est sur /admin et non connecté → écran de chargement (le parent gère l'auth)
+  if (isAdminUrl && !authUser) {
+    return (
+      <div className="min-h-[100dvh] bg-zinc-950 flex items-center justify-center">
+        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-white" />
+      </div>
+    );
+  }
+
+  if (showPublicHome && !isAdminUrl) {
     return (
       <PublicHomePage
         onNavigateToBooking={navigateToBooking}
@@ -461,15 +410,6 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
         currentUserId={authUser?.id || null}
         onNavigateToPage={navigateToPage}
       />
-    );
-  }
-
-  if (!authUser && !showPublicHome) {
-    onNavigateToAuth('login');
-    return (
-      <div className="min-h-[100dvh] bg-zinc-950 flex items-center justify-center">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-white" />
-      </div>
     );
   }
 
@@ -511,7 +451,7 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
                 <div>
                   <h1 className="text-white font-bold text-lg leading-tight">{salonName}</h1>
                   <p className="text-zinc-500 text-[10px]">
-                    {isBarber ? 'Espace Barber' : 'Gestion de salon'}
+                    {isAdmin && currentPage === 'admin' ? 'Administration' : isBarber ? 'Espace Barber' : 'Gestion de salon'}
                   </p>
                 </div>
               </div>
@@ -520,11 +460,9 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
                 <button onClick={handleShare} className="p-2 text-zinc-400 hover:text-white rounded-lg hover:bg-zinc-800 transition" title="Partager">
                   {copied ? <Check className="w-5 h-5 text-green-400" /> : <Share2 className="w-5 h-5" />}
                 </button>
-
                 <button onClick={() => setShowChangePassword(true)} className="p-2 text-zinc-400 hover:text-white rounded-lg hover:bg-zinc-800 transition" title="Changer le mot de passe">
                   <KeyRound className="w-5 h-5" />
                 </button>
-
                 <button onClick={onLogout} className="p-2 text-zinc-400 hover:text-red-400 rounded-lg hover:bg-zinc-800 transition" title="Se déconnecter">
                   <LogOut className="w-5 h-5" />
                 </button>
@@ -534,16 +472,13 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
         </header>
 
         <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 pb-[calc(4rem+env(safe-area-inset-bottom))] w-full overflow-x-hidden">
-          {renewalAlert.show && (
+          {renewalAlert.show && currentPage !== 'admin' && (
             <div className="bg-yellow-950 border border-yellow-700 text-yellow-300 text-sm rounded-xl px-4 py-3 mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <span className="flex items-center gap-2">
                 <AlertTriangle className="w-4 h-4 shrink-0" />
                 {renewalAlert.message}
               </span>
-              <button
-                onClick={() => setShowRenewPage(true)}
-                className="bg-white text-black px-4 py-2 rounded-lg font-bold whitespace-nowrap"
-              >
+              <button onClick={() => setShowRenewPage(true)} className="bg-white text-black px-4 py-2 rounded-lg font-bold whitespace-nowrap">
                 Payer maintenant
               </button>
             </div>
@@ -566,60 +501,50 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
           {currentPage === 'admin' && !isBarber && <AdminPanel currentUserId={authUser.id} isAdmin={isAdmin} />}
         </main>
 
-        <nav className="fixed bottom-0 left-0 right-0 z-40 bg-black border-t border-zinc-800 pb-[env(safe-area-inset-bottom)]">
-          <div className="flex items-center justify-around px-2 py-2 max-w-7xl mx-auto">
-            <button onClick={() => navigateToPage('publicHome')} className="flex flex-col items-center gap-0.5 px-2 py-1 group">
-              <div className={`p-1 rounded-xl transition-all flex items-center justify-center ${showPublicHome ? 'bg-white' : 'group-hover:bg-white/10'}`}>
-                <Home className={`w-5 h-5 ${showPublicHome ? 'text-black' : 'text-zinc-600 group-hover:text-white'}`} />
-              </div>
-              <span className={`text-[8px] font-medium ${showPublicHome ? 'text-white' : 'text-zinc-600 group-hover:text-white'}`}>Accueil</span>
-            </button>
-
-            <button
-              onClick={() => navigateToPage('home')}
-              className="flex flex-col items-center gap-0.5 px-2 py-1 group"
-            >
-              <div className={`p-1 rounded-xl transition-all flex items-center justify-center ${currentPage === 'home' && !showPublicHome ? 'bg-white' : 'group-hover:bg-white/10'}`}>
-                <Scissors className={`w-5 h-5 ${currentPage === 'home' && !showPublicHome ? 'text-black' : 'text-zinc-600 group-hover:text-white'}`} />
-              </div>
-              <span className={`text-[8px] font-medium ${currentPage === 'home' && !showPublicHome ? 'text-white' : 'text-zinc-600 group-hover:text-white'}`}>Services</span>
-            </button>
-
-            <button
-              onClick={() => navigateToPage('bookings')}
-              className="flex flex-col items-center gap-0.5 px-2 py-1 group"
-            >
-              <div className={`p-1 rounded-xl transition-all flex items-center justify-center ${currentPage === 'bookings' ? 'bg-white' : 'group-hover:bg-white/10'}`}>
-                <CalendarCheck className={`w-5 h-5 ${currentPage === 'bookings' ? 'text-black' : 'text-zinc-600 group-hover:text-white'}`} />
-              </div>
-              <span className={`text-[8px] font-medium ${currentPage === 'bookings' ? 'text-white' : 'text-zinc-600 group-hover:text-white'}`}>Reservations</span>
-            </button>
-
-            {!isBarber && (
-              <button
-                onClick={() => navigateToPage('revenue')}
-                className="flex flex-col items-center gap-0.5 px-2 py-1 group"
-              >
-                <div className={`p-1 rounded-xl transition-all flex items-center justify-center ${currentPage === 'revenue' ? 'bg-white' : 'group-hover:bg-white/10'}`}>
-                  <TrendingUp className={`w-5 h-5 ${currentPage === 'revenue' ? 'text-black' : 'text-zinc-600 group-hover:text-white'}`} />
+        {currentPage !== 'admin' && (
+          <nav className="fixed bottom-0 left-0 right-0 z-40 bg-black border-t border-zinc-800 pb-[env(safe-area-inset-bottom)]">
+            <div className="flex items-center justify-around px-2 py-2 max-w-7xl mx-auto">
+              <button onClick={() => navigateToPage('publicHome')} className="flex flex-col items-center gap-0.5 px-2 py-1 group">
+                <div className={`p-1 rounded-xl transition-all flex items-center justify-center ${showPublicHome ? 'bg-white' : 'group-hover:bg-white/10'}`}>
+                  <Home className={`w-5 h-5 ${showPublicHome ? 'text-black' : 'text-zinc-600 group-hover:text-white'}`} />
                 </div>
-                <span className={`text-[8px] font-medium ${currentPage === 'revenue' ? 'text-white' : 'text-zinc-600 group-hover:text-white'}`}>Revenus</span>
+                <span className={`text-[8px] font-medium ${showPublicHome ? 'text-white' : 'text-zinc-600 group-hover:text-white'}`}>Accueil</span>
               </button>
-            )}
 
-            {!isBarber && (
-              <button
-                onClick={() => navigateToPage('expenses')}
-                className="flex flex-col items-center gap-0.5 px-2 py-1 group"
-              >
-                <div className={`p-1 rounded-xl transition-all flex items-center justify-center ${currentPage === 'expenses' ? 'bg-white' : 'group-hover:bg-white/10'}`}>
-                  <DollarSign className={`w-5 h-5 ${currentPage === 'expenses' ? 'text-black' : 'text-zinc-600 group-hover:text-white'}`} />
+              <button onClick={() => navigateToPage('home')} className="flex flex-col items-center gap-0.5 px-2 py-1 group">
+                <div className={`p-1 rounded-xl transition-all flex items-center justify-center ${currentPage === 'home' && !showPublicHome ? 'bg-white' : 'group-hover:bg-white/10'}`}>
+                  <Scissors className={`w-5 h-5 ${currentPage === 'home' && !showPublicHome ? 'text-black' : 'text-zinc-600 group-hover:text-white'}`} />
                 </div>
-                <span className={`text-[8px] font-medium ${currentPage === 'expenses' ? 'text-white' : 'text-zinc-600 group-hover:text-white'}`}>Depenses</span>
+                <span className={`text-[8px] font-medium ${currentPage === 'home' && !showPublicHome ? 'text-white' : 'text-zinc-600 group-hover:text-white'}`}>Services</span>
               </button>
-            )}
-          </div>
-        </nav>
+
+              <button onClick={() => navigateToPage('bookings')} className="flex flex-col items-center gap-0.5 px-2 py-1 group">
+                <div className={`p-1 rounded-xl transition-all flex items-center justify-center ${currentPage === 'bookings' ? 'bg-white' : 'group-hover:bg-white/10'}`}>
+                  <CalendarCheck className={`w-5 h-5 ${currentPage === 'bookings' ? 'text-black' : 'text-zinc-600 group-hover:text-white'}`} />
+                </div>
+                <span className={`text-[8px] font-medium ${currentPage === 'bookings' ? 'text-white' : 'text-zinc-600 group-hover:text-white'}`}>Reservations</span>
+              </button>
+
+              {!isBarber && (
+                <button onClick={() => navigateToPage('revenue')} className="flex flex-col items-center gap-0.5 px-2 py-1 group">
+                  <div className={`p-1 rounded-xl transition-all flex items-center justify-center ${currentPage === 'revenue' ? 'bg-white' : 'group-hover:bg-white/10'}`}>
+                    <TrendingUp className={`w-5 h-5 ${currentPage === 'revenue' ? 'text-black' : 'text-zinc-600 group-hover:text-white'}`} />
+                  </div>
+                  <span className={`text-[8px] font-medium ${currentPage === 'revenue' ? 'text-white' : 'text-zinc-600 group-hover:text-white'}`}>Revenus</span>
+                </button>
+              )}
+
+              {!isBarber && (
+                <button onClick={() => navigateToPage('expenses')} className="flex flex-col items-center gap-0.5 px-2 py-1 group">
+                  <div className={`p-1 rounded-xl transition-all flex items-center justify-center ${currentPage === 'expenses' ? 'bg-white' : 'group-hover:bg-white/10'}`}>
+                    <DollarSign className={`w-5 h-5 ${currentPage === 'expenses' ? 'text-black' : 'text-zinc-600 group-hover:text-white'}`} />
+                  </div>
+                  <span className={`text-[8px] font-medium ${currentPage === 'expenses' ? 'text-white' : 'text-zinc-600 group-hover:text-white'}`}>Depenses</span>
+                </button>
+              )}
+            </div>
+          </nav>
+        )}
       </div>
     </RequirePhoneNumber>
   );
