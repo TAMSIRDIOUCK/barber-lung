@@ -82,6 +82,15 @@ function isBarberWorkingOnDate(
   return !!(hours && !hours.closed);
 }
 
+// ✅ Validation stricte : numéro Orange Sénégal uniquement (77 ou 78)
+function isAllowedOrangeNumber(raw: string): boolean {
+  const digits = raw.replace(/\D/g, '');
+  let local = digits;
+  if (local.startsWith('221') && local.length === 12) local = local.slice(3);
+  if (local.startsWith('0') && local.length === 10) local = local.slice(1);
+  return /^(77|78)\d{7}$/.test(local);
+}
+
 const POLL_MS = 15000;
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const baseUrl = import.meta.env.VITE_APP_URL || window.location.origin;
@@ -357,7 +366,6 @@ export function BookingPage({ slug }: BookingPageProps) {
 
   const selectedBarber = barbers.find(b => b.id === form.barberId) || null;
 
-  // ✅ Créneaux générés à partir des horaires du coiffeur sélectionné (fallback salon)
   const refreshSlots = useCallback(async (silent = false) => {
     if (!form.date || !settings) return;
     if (!silent) setLoadingSlots(true);
@@ -413,7 +421,6 @@ export function BookingPage({ slug }: BookingPageProps) {
 
   useEffect(() => { refreshSlots(); }, [refreshSlots]);
 
-  // ✅ Si le coiffeur sélectionné ne travaille pas ce jour-là, on le désélectionne
   useEffect(() => {
     if (!form.date || !form.barberId) return;
     const barber = barbers.find(b => b.id === form.barberId);
@@ -440,7 +447,11 @@ export function BookingPage({ slug }: BookingPageProps) {
   const validate = (): boolean => {
     const e: Partial<Record<keyof BookingForm, string>> = {};
     if (!form.client_name?.trim()) e.client_name = 'Requis';
-    if (!form.client_phone?.trim()) e.client_phone = 'Requis';
+    if (!form.client_phone?.trim()) {
+      e.client_phone = 'Requis';
+    } else if (!isAllowedOrangeNumber(form.client_phone)) {
+      e.client_phone = 'Numéro Orange uniquement (commençant par 77 ou 78)';
+    }
     if (!form.eventService) e.eventService = 'Choisissez un service';
     if (!form.barberId && barbers.length > 0) e.barberId = 'Choisissez un coiffeur';
     if (!form.date) e.date = 'Requis';
@@ -474,6 +485,12 @@ export function BookingPage({ slug }: BookingPageProps) {
     if (isSubmittingRef.current) return;
     if (!form.paymentMethod) { setSubmitError('Choisissez un moyen de paiement'); return; }
     if (!settings || !form.eventService) return;
+
+    if (!isAllowedOrangeNumber(form.client_phone)) {
+      setSubmitError('❌ Numéro Orange uniquement (commençant par 77 ou 78).');
+      setStep('form');
+      return;
+    }
 
     const sub = await checkSalonSubscription(settings.user_id);
     if (!sub.isActive) {
@@ -947,12 +964,20 @@ export function BookingPage({ slug }: BookingPageProps) {
                 {errors.client_name && <p className="text-red-400 text-xs">{errors.client_name}</p>}
                 <input
                   type="tel"
-                  placeholder="Téléphone (ex: 77 000 00 00)"
+                  placeholder="Téléphone Orange (ex: 77 000 00 00 ou 78...)"
                   value={form.client_phone}
-                  onChange={(e) => setForm(prev => ({ ...prev, client_phone: e.target.value }))}
-                  className="w-full min-h-[48px] bg-zinc-900 border-2 border-zinc-700 text-white rounded-xl px-4 py-3 text-base sm:text-sm focus:outline-none focus:border-white transition placeholder:text-zinc-600"
+                  onChange={(e) => {
+                    setForm(prev => ({ ...prev, client_phone: e.target.value }));
+                    if (errors.client_phone) setErrors(prev => ({ ...prev, client_phone: undefined }));
+                  }}
+                  className={`w-full min-h-[48px] bg-zinc-900 border-2 rounded-xl px-4 py-3 text-base sm:text-sm focus:outline-none transition placeholder:text-zinc-600 ${
+                    errors.client_phone ? 'border-red-500 focus:border-red-400' : 'border-zinc-700 focus:border-white'
+                  }`}
                 />
                 {errors.client_phone && <p className="text-red-400 text-xs">{errors.client_phone}</p>}
+                <p className="text-zinc-500 text-[11px]">
+                  ⚠️ Réservations temporairement limitées aux numéros <strong>Orange Sénégal (77 / 78)</strong>.
+                </p>
                 <textarea
                   placeholder="Note (optionnel)"
                   value={form.note}
