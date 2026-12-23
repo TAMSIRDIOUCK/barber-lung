@@ -279,7 +279,6 @@ function StoryViewer({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const viewRegisteredRef = useRef<Set<string>>(new Set());
 
-  // 🔥 StoryViewer dans la pile
   useEffect(() => {
     const handle = navStack.push('StoryViewer', () => {
       onClose();
@@ -288,7 +287,6 @@ function StoryViewer({
     return () => handle.pop();
   }, [onClose]);
 
-  // 🔥 Modale suppression dans la pile
   useEffect(() => {
     if (!showDeleteConfirm) return;
     const handle = navStack.push('StoryViewer-DeleteConfirm', () => {
@@ -335,14 +333,11 @@ function StoryViewer({
     setProgress(0);
   }, [index]);
 
-  // 🔥 Timer pour les IMAGES uniquement (5 secondes fixes)
-  // Les VIDÉOS utilisent leur propre durée naturelle (via onEnded)
   useEffect(() => {
     const currentStory = stories[index];
     const isCurrentVideo = currentStory?.media_type === 'video' ||
       currentStory?.image_url?.match(/\.(mp4|webm|mov|avi)$/i);
 
-    // Ne pas lancer le timer automatique pour les vidéos
     if (isCurrentVideo) return;
     if (isPaused || !isImageLoaded) return;
 
@@ -423,7 +418,6 @@ function StoryViewer({
     }, 2000);
   };
 
-  // 🔥 Gestion vidéo : progression en fonction de la durée RÉELLE
   const handleVideoLoad = () => {
     setIsImageLoaded(true);
     setIsLoading(false);
@@ -432,14 +426,12 @@ function StoryViewer({
     }
   };
 
-  // 🔥 Progression de la barre en fonction de la vidéo RÉELLE
   const handleVideoTimeUpdate = () => {
     const v = videoRef.current;
     if (!v || !v.duration || isNaN(v.duration) || !isFinite(v.duration)) return;
     setProgress((v.currentTime / v.duration) * 100);
   };
 
-  // 🔥 Fin de vidéo → passage à la story suivante (peu importe la durée)
   const handleVideoEnded = () => {
     if (index < stories.length - 1) {
       setIndex((p) => p + 1);
@@ -607,7 +599,7 @@ function StoryViewer({
 }
 
 // ═══════════════════════════════════════════════════════════════════
-// 🔥 PORTFOLIO FEED VIEWER
+// 🔥 PORTFOLIO FEED VIEWER (TikTok-like : son ON automatiquement)
 // ═══════════════════════════════════════════════════════════════════
 function PortfolioFeedViewer({
   posts,
@@ -625,7 +617,7 @@ function PortfolioFeedViewer({
   onPostUpdated: (postId: string, updates: Partial<PortfolioPost>) => void;
 }) {
   const [currentIndex, setCurrentIndex] = useState(initialIndex);
-  const [feedSoundOn, setFeedSoundOn] = useState(false);
+  const [feedSoundOn, setFeedSoundOn] = useState(true);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
 
@@ -643,7 +635,6 @@ function PortfolioFeedViewer({
 
   const currentPost = posts[currentIndex];
 
-  // 🔥 Feed dans la pile
   useEffect(() => {
     const handle = navStack.push('PortfolioFeedViewer', () => {
       onClose();
@@ -652,7 +643,6 @@ function PortfolioFeedViewer({
     return () => handle.pop();
   }, [onClose]);
 
-  // 🔥 Commentaires dans la pile
   useEffect(() => {
     if (!showComments) return;
     const handle = navStack.push('PortfolioFeedViewer-Comments', () => {
@@ -663,7 +653,6 @@ function PortfolioFeedViewer({
     return () => handle.pop();
   }, [showComments]);
 
-  // 🔥 Confirmation suppression dans la pile
   useEffect(() => {
     if (!showDeleteConfirm) return;
     const handle = navStack.push('PortfolioFeedViewer-DeleteConfirm', () => {
@@ -690,6 +679,30 @@ function PortfolioFeedViewer({
     return () => cancelAnimationFrame(raf1);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // ✅ TikTok-like : lecture auto de la vidéo active + pause/mute des autres
+  useEffect(() => {
+    Object.entries(videoRefs.current).forEach(([postId, video]) => {
+      if (!video) return;
+      const isActive = posts[currentIndex]?.id === postId;
+
+      if (isActive) {
+        video.muted = !feedSoundOn;
+        const playPromise = video.play();
+        if (playPromise && typeof playPromise.catch === 'function') {
+          playPromise.catch(() => {
+            video.muted = true;
+            setFeedSoundOn(false);
+            video.play().catch(() => {});
+          });
+        }
+      } else {
+        video.pause();
+        video.currentTime = 0;
+        video.muted = true;
+      }
+    });
+  }, [currentIndex, feedSoundOn, posts]);
 
   useEffect(() => {
     if (!currentPost?.id) return;
@@ -912,11 +925,13 @@ function PortfolioFeedViewer({
           const idx = Math.round(target.scrollTop / target.clientHeight);
           if (idx !== currentIndex && idx >= 0 && idx < posts.length) {
             setCurrentIndex(idx);
+            setFeedSoundOn(true); // ✅ son réactivé à chaque changement de vidéo
           }
         }}
       >
         {posts.map((post, index) => {
           const isVideo = post.media_type === 'video';
+          const isActive = index === currentIndex;
 
           return (
             <div
@@ -933,10 +948,21 @@ function PortfolioFeedViewer({
                     className="max-w-full max-h-full object-contain"
                     loop
                     playsInline
-                    autoPlay={index === currentIndex}
+                    autoPlay={isActive}
                     muted={!feedSoundOn}
-                    preload="metadata"
+                    preload={isActive || index === currentIndex + 1 ? 'auto' : 'metadata'}
                     controls={false}
+                    onLoadedData={(e) => {
+                      if (isActive) {
+                        const v = e.currentTarget;
+                        v.muted = !feedSoundOn;
+                        v.play().catch(() => {
+                          v.muted = true;
+                          setFeedSoundOn(false);
+                          v.play().catch(() => {});
+                        });
+                      }
+                    }}
                   />
                 ) : (
                   <img
@@ -950,7 +976,7 @@ function PortfolioFeedViewer({
 
               <div className="absolute inset-0 bg-gradient-to-b from-black/40 via-transparent to-black/60 pointer-events-none" />
 
-              {isVideo && index === currentIndex && (
+              {isVideo && isActive && (
                 <button
                   onClick={() => setFeedSoundOn(s => !s)}
                   className="absolute top-20 right-4 z-30 p-2.5 rounded-full bg-black/50 backdrop-blur-sm text-white active:scale-95"
@@ -2035,7 +2061,7 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
                 </div>
               </div>
             </div>
-            <p className="text-zinc-400 text-xs mt-2">Cliquez sur la photo pour la changer</p>
+
             <input
               ref={avatarInputRef}
               type="file"
@@ -2043,259 +2069,384 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
               onChange={handleAvatarSelect}
               className="hidden"
             />
+
+            <p className="text-zinc-500 text-xs mt-2">Touchez l'avatar pour le changer</p>
           </div>
 
-          <div className="space-y-4">
-            <div>
-              <label className="block text-zinc-400 text-xs mb-1.5">Nom du salon</label>
-              <input
-                type="text"
-                value={editName}
-                onChange={(e) => setEditName(e.target.value)}
-                className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-3 text-white text-sm focus:outline-none focus:border-white transition"
-                placeholder="Nom du salon"
-              />
-            </div>
-
-            <div>
-              <label className="block text-zinc-400 text-xs mb-1.5">Description</label>
-              <textarea
-                value={editDescription}
-                onChange={(e) => setEditDescription(e.target.value)}
-                className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-3 text-white text-sm focus:outline-none focus:border-white transition resize-none"
-                placeholder="Description de votre salon"
-                rows={3}
-              />
-            </div>
-
-            <div>
-              <label className="block text-zinc-400 text-xs mb-1.5">
-                <span>Position</span> <span className="text-red-400">*</span>
-              </label>
-
-              <button
-                type="button"
-                onClick={() => setShowLocationEditor(true)}
-                className={`w-full flex items-center justify-center gap-2 bg-zinc-800 border rounded-xl px-4 py-3 text-sm transition ${
-                  hasLocation
-                    ? 'border-emerald-500 text-emerald-400 hover:bg-emerald-500/10'
-                    : 'border-red-500 text-red-400 hover:bg-red-500/10'
-                }`}
-              >
-                <MapPin className="w-4 h-4" />
-                <span>{hasLocation ? 'Position partagée ✓ (modifier)' : 'Définir la position du salon'}</span>
-              </button>
-
-              {hasLocation && profile.address && (
-                <p className="text-zinc-500 text-xs mt-1.5 break-words">{profile.address}</p>
-              )}
-            </div>
+          <div>
+            <label className="text-zinc-400 text-xs mb-1 block">Nom du salon</label>
+            <input
+              type="text"
+              value={editName}
+              onChange={(e) => setEditName(e.target.value)}
+              className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-3 text-white text-sm focus:outline-none focus:border-white transition"
+              placeholder="Mon Salon"
+            />
           </div>
 
-          <div className="flex gap-3 pt-2">
+          <div>
+            <label className="text-zinc-400 text-xs mb-1 block">Description</label>
+            <textarea
+              value={editDescription}
+              onChange={(e) => setEditDescription(e.target.value)}
+              rows={4}
+              className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-4 py-3 text-white text-sm focus:outline-none focus:border-white transition resize-none"
+              placeholder="Décrivez votre salon..."
+            />
+          </div>
+
+          <div className="flex gap-3 pt-4">
             <button
               onClick={handleSaveProfile}
-              disabled={savingProfile || !hasLocation}
-              className={`flex-1 font-semibold py-3 rounded-xl transition flex items-center justify-center gap-2 ${
-                hasLocation
-                  ? 'bg-white text-black hover:bg-zinc-200'
-                  : 'bg-zinc-700 text-zinc-400 cursor-not-allowed'
-              }`}
+              disabled={savingProfile}
+              className="flex-1 bg-white text-black font-bold py-3 rounded-xl active:scale-[0.98] transition disabled:opacity-50 flex items-center justify-center gap-2"
             >
               {savingProfile ? (
                 <>
-                  <div className="animate-spin rounded-full h-4 w-4 border-b-2 border-black" />
-                  <span>Sauvegarde...</span>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  Enregistrement...
                 </>
               ) : (
                 <>
                   <Save className="w-4 h-4" />
-                  <span>Sauvegarder</span>
+                  Enregistrer
                 </>
               )}
             </button>
             <button
               onClick={closeEditing}
-              className="flex-1 bg-zinc-800 text-white font-semibold py-3 rounded-xl transition"
+              className="px-6 bg-zinc-800 hover:bg-zinc-700 text-white font-semibold py-3 rounded-xl transition"
             >
               Annuler
             </button>
           </div>
         </div>
-
-        {locationEditorNode}
       </div>
     );
   }
 
-  const hasActiveStories = stories.length > 0;
-
   return (
     <div translate="no" className="bg-zinc-900 border border-zinc-700 rounded-2xl overflow-hidden mb-6">
-      <div className="relative h-32 bg-gradient-to-r from-indigo-600 to-purple-600">
+      <div className="relative h-28 bg-gradient-to-br from-indigo-600 to-purple-600">
         {profile.cover_image && (
-          <img src={profile.cover_image} alt="Cover" className="w-full h-full object-cover" />
+          <img src={profile.cover_image} alt="" className="w-full h-full object-cover" />
         )}
-        <div className="absolute inset-0 bg-gradient-to-t from-black/50 via-transparent to-transparent" />
-
+        <div className="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent" />
         <button
           onClick={() => setIsEditing(true)}
-          className="absolute top-3 right-3 flex items-center gap-1.5 bg-white/20 backdrop-blur-sm hover:bg-white/30 text-white text-xs font-medium px-3 py-1.5 rounded-full transition border border-white/20"
+          className="absolute top-3 right-3 bg-black/50 backdrop-blur-sm p-2 rounded-full text-white hover:bg-black/70 transition"
         >
-          <Edit2 className="w-3.5 h-3.5" />
-          <span>Modifier</span>
+          <Edit2 className="w-4 h-4" />
         </button>
       </div>
 
-      <div className="px-4 pb-4 -mt-10 relative">
-        <div className="flex items-end gap-4">
-          <div
-            className="relative cursor-pointer group"
-            onClick={() => {
-              if (hasActiveStories) {
-                openStoryViewer(0);
-              }
-            }}
-          >
-            <div
-              className={`w-20 h-20 rounded-full p-[3px] group-hover:scale-105 transition ${
-                hasActiveStories
-                  ? 'bg-gradient-to-tr from-yellow-400 via-pink-500 to-purple-600'
-                  : 'bg-zinc-600'
-              }`}
-              style={
-                hasActiveStories
-                  ? { background: 'linear-gradient(to top right, #facc15, #ec4899, #a855f7)' }
-                  : {}
-              }
-            >
-              <div className="w-full h-full rounded-full bg-zinc-800 border-[3px] border-zinc-900 overflow-hidden shadow-lg">
-                {profile.avatar_url ? (
-                  <img
-                    src={profile.avatar_url}
-                    alt={profile.salon_name || profile.full_name}
-                    className="w-full h-full object-cover"
-                    onError={() => setProfileImageError(true)}
-                  />
-                ) : (
-                  <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-purple-500 to-pink-500">
-                    <span className="text-white text-2xl font-bold">
-                      {(profile.salon_name || profile.full_name || 'S')[0].toUpperCase()}
-                    </span>
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {isUploadingFromGallery && (
-              <div className="absolute -top-1 -right-1 w-6 h-6 bg-emerald-500 rounded-full flex items-center justify-center border-2 border-zinc-900 animate-pulse">
-                <Loader2 className="w-3.5 h-3.5 text-white animate-spin" />
-              </div>
-            )}
-
-            <div
-              onClick={(e) => {
-                e.stopPropagation();
-                openGallery();
-              }}
-              className="absolute bottom-0 right-0 bg-emerald-500 rounded-full p-0.5 border-2 border-zinc-900 cursor-pointer hover:scale-110 transition"
-            >
-              <Plus className="w-3.5 h-3.5 text-white" />
-            </div>
-
-            {hasActiveStories && (
-              <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition bg-black/40 rounded-full">
-                <span className="text-white text-xs font-medium">Voir</span>
-              </div>
-            )}
-          </div>
-
-          <div className="flex-1 min-w-0 pb-1">
-            <h2 className="text-white font-bold text-lg truncate">
-              {profile.salon_name || profile.full_name}
-            </h2>
-            <p className="text-zinc-400 text-sm truncate">
-              @{(profile.salon_name || profile.full_name || 'salon').toLowerCase().replace(/\s/g, '_')}
-            </p>
-            {profile.description && (
-              <p className="text-zinc-400 text-xs truncate mt-0.5">{profile.description}</p>
-            )}
-
-            <button
-              onClick={() => setShowLocationEditor(true)}
-              className="flex items-center gap-2 mt-0.5 hover:opacity-80 transition"
-            >
-              {hasLocation ? (
-                <span className="flex items-center gap-1 text-emerald-400 text-[10px]">
-                  <MapPin className="w-3 h-3" />
-                  <span>Position partagée</span>
-                </span>
+      <div className="px-4 pb-4 -mt-12 relative">
+        <div className="flex items-end gap-4 mb-4">
+          <div className="relative flex-shrink-0">
+            <div className="w-24 h-24 rounded-full overflow-hidden bg-zinc-800 border-4 border-zinc-900">
+              {profile.avatar_url ? (
+                <img src={profile.avatar_url} alt="" className="w-full h-full object-cover" />
               ) : (
-                <span className="flex items-center gap-1 text-red-400 text-[10px]">
-                  <AlertCircle className="w-3 h-3" />
-                  <span>Position requise</span>
-                </span>
+                <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-purple-500 to-pink-500">
+                  <span className="text-white text-3xl font-bold">
+                    {(profile.salon_name || profile.full_name || 'S')[0].toUpperCase()}
+                  </span>
+                </div>
               )}
+            </div>
+            <button
+              onClick={() => setIsEditing(true)}
+              className="absolute bottom-0 right-0 bg-emerald-500 rounded-full p-1.5 border-2 border-zinc-900"
+            >
+              <Camera className="w-3.5 h-3.5 text-white" />
             </button>
           </div>
 
-          <button className="bg-yellow-500/20 text-yellow-400 font-semibold text-sm px-6 py-2 rounded-full hover:bg-yellow-500/30 transition flex-shrink-0 flex items-center gap-1.5">
-            <Star className="w-4 h-4 fill-yellow-400" />
-            <span>{salonStats.averageRating.toFixed(1)}</span>
-          </button>
+          <div className="flex-1 min-w-0 pb-1">
+            <h2 className="text-white font-bold text-lg truncate">{profile.salon_name || profile.full_name}</h2>
+            <p className="text-zinc-400 text-xs">{profile.phone || 'Téléphone non renseigné'}</p>
+          </div>
         </div>
 
-        {!hasLocation && (
-          <button
-            onClick={() => setShowLocationEditor(true)}
-            className="mt-3 w-full p-3 bg-red-500/10 border border-red-500/30 rounded-xl flex items-center justify-between gap-3 hover:bg-red-500/20 transition"
-          >
-            <div className="flex items-center gap-2">
-              <AlertCircle className="w-5 h-5 text-red-400 flex-shrink-0" />
-              <span className="text-red-400 text-sm font-medium">Partagez votre position</span>
-            </div>
-            <span className="text-red-400 text-sm font-medium flex items-center gap-1.5">
-              <Navigation className="w-4 h-4" />
-              <span>Partager</span>
-            </span>
-          </button>
+        <div className="grid grid-cols-5 gap-2 py-3 border-y border-zinc-800 mb-4 text-center">
+          <div>
+            <p className="text-white font-bold">{salonStats.followers}</p>
+            <p className="text-zinc-500 text-[9px] uppercase tracking-wider">Abonnés</p>
+          </div>
+          <div>
+            <p className="text-white font-bold">{salonStats.following}</p>
+            <p className="text-zinc-500 text-[9px] uppercase tracking-wider">Suivis</p>
+          </div>
+          <div>
+            <p className="text-white font-bold">{salonStats.likes}</p>
+            <p className="text-zinc-500 text-[9px] uppercase tracking-wider">Likes</p>
+          </div>
+          <div>
+            <p className="text-white font-bold flex items-center justify-center gap-0.5">
+              <Star className="w-3 h-3 text-yellow-400 fill-yellow-400" />
+              {salonStats.averageRating.toFixed(1)}
+            </p>
+            <p className="text-zinc-500 text-[9px] uppercase tracking-wider">Note</p>
+          </div>
+          <div>
+            <p className="text-white font-bold">{salonStats.totalReviews}</p>
+            <p className="text-zinc-500 text-[9px] uppercase tracking-wider">Avis</p>
+          </div>
+        </div>
+
+        {profile.description && (
+          <p className="text-zinc-300 text-sm mb-3 whitespace-pre-wrap">{profile.description}</p>
         )}
 
-        <div className="flex items-center gap-6 mt-3 pt-3 border-t border-zinc-800">
-          <div className="text-center">
-            <p className="text-white font-bold text-base">{salonStats.followers}</p>
-            <p className="text-zinc-500 text-[10px] uppercase tracking-wider">Followers</p>
+        <button
+          onClick={() => setShowLocationEditor(true)}
+          className="w-full flex items-center gap-3 bg-zinc-800 hover:bg-zinc-700 rounded-xl p-3 mb-3 transition text-left"
+        >
+          <MapPin className={`w-4 h-4 flex-shrink-0 ${hasLocation ? 'text-emerald-400' : 'text-red-400'}`} />
+          <div className="flex-1 min-w-0">
+            <p className="text-zinc-400 text-[10px] uppercase tracking-wider">
+              {hasLocation ? 'Adresse' : 'Adresse manquante (requise)'}
+            </p>
+            <p className="text-white text-sm truncate">
+              {profile.address || 'Touchez pour définir votre position'}
+            </p>
           </div>
-          <div className="text-center">
-            <p className="text-white font-bold text-base">{salonStats.likes}</p>
-            <p className="text-zinc-500 text-[10px] uppercase tracking-wider">J'aime</p>
-          </div>
-          <div className="text-center">
-            <p className="text-white font-bold text-base">{salonStats.totalReviews}</p>
-            <p className="text-zinc-500 text-[10px] uppercase tracking-wider">Avis</p>
-          </div>
-          <div className="text-center">
-            <div className="flex items-center gap-0.5 justify-center">
-              <Star className="w-3.5 h-3.5 text-yellow-400 fill-yellow-400" />
-              <span className="text-white font-bold text-base">
-                {salonStats.averageRating.toFixed(1)}
-              </span>
-            </div>
-            <p className="text-zinc-500 text-[10px] uppercase tracking-wider">Note</p>
-          </div>
+          <ChevronRight className="w-4 h-4 text-zinc-500 flex-shrink-0" />
+        </button>
+
+        <div className="flex gap-2 mb-3">
+          <button
+            onClick={openGallery}
+            disabled={uploadingStories}
+            className="flex-1 bg-white text-black font-semibold py-2.5 rounded-xl text-sm flex items-center justify-center gap-2 active:scale-[0.98] transition disabled:opacity-50"
+          >
+            <Plus className="w-4 h-4" />
+            Story
+          </button>
+
+          <button
+            onClick={() => setShowPortfolioManager(true)}
+            className="flex-1 bg-zinc-800 hover:bg-zinc-700 text-white font-semibold py-2.5 rounded-xl text-sm flex items-center justify-center gap-2 transition"
+          >
+            <ImageIcon className="w-4 h-4" />
+            Portfolio ({portfolioPosts.length})
+          </button>
         </div>
 
-        <button
-          onClick={() => {
-            savedScrollYRef.current = window.scrollY;
-            setShowPortfolioManager(true);
-          }}
-          className="mt-3 w-full flex items-center justify-center gap-2 bg-gradient-to-r from-emerald-600 to-emerald-500 hover:from-emerald-700 hover:to-emerald-600 text-white font-semibold py-3 rounded-xl text-sm transition shadow-lg shadow-emerald-900/30"
-        >
-          <Grid3x3 className="w-4 h-4" />
-          Mes réalisations {portfolioPosts.length > 0 && `(${portfolioPosts.length})`}
-        </button>
+        {stories.length > 0 && (
+          <div className="mb-3">
+            <p className="text-zinc-400 text-xs mb-2">Mes stories ({stories.length})</p>
+            <div className="flex gap-2 overflow-x-auto pb-2 scrollbar-none">
+              {stories.map((story, i) => (
+                <button
+                  key={story.id}
+                  onClick={() => openStoryViewer(i)}
+                  className="relative w-16 h-24 rounded-lg overflow-hidden bg-zinc-800 flex-shrink-0 border-2 border-zinc-700"
+                >
+                  {story.media_type === 'video' || story.image_url.match(/\.(mp4|webm|mov|avi)$/i) ? (
+                    <video src={story.image_url} className="w-full h-full object-cover" muted />
+                  ) : (
+                    <img src={story.image_url} alt="" className="w-full h-full object-cover" />
+                  )}
+                  <div className="absolute bottom-1 left-1 flex items-center gap-0.5 text-white text-[9px] drop-shadow">
+                    <Eye className="w-2.5 h-2.5" />
+                    {story.view_count || 0}
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {portfolioPosts.length > 0 && (
+          <div>
+            <p className="text-zinc-400 text-xs mb-2">Mes publications ({portfolioPosts.length})</p>
+            <div className="grid grid-cols-3 gap-1">
+              {portfolioPosts.map((post, index) => (
+                <button
+                  key={post.id}
+                  onClick={() => {
+                    setFeedViewerIndex(index);
+                    setShowFeedViewer(true);
+                  }}
+                  className="relative aspect-square bg-zinc-800 rounded-lg overflow-hidden"
+                >
+                  {post.media_type === 'video' ? (
+                    <video src={post.image_url} className="w-full h-full object-cover" muted playsInline preload="metadata" />
+                  ) : (
+                    <img src={post.image_url} alt="" className="w-full h-full object-cover" loading="lazy" />
+                  )}
+                  {post.media_type === 'video' && (
+                    <div className="absolute top-1 right-1 bg-black/60 rounded-full p-1">
+                      <Play className="w-3 h-3 text-white fill-white" />
+                    </div>
+                  )}
+                  <div className="absolute bottom-1 left-1 flex items-center gap-1 text-white text-[9px] drop-shadow">
+                    <Heart className="w-2.5 h-2.5 fill-white" />
+                    {post.like_count || 0}
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
       </div>
+
+      {/* Modale upload story preview */}
+      {showPreviewModal && (
+        <div className="fixed inset-0 z-[120] bg-black/90 flex items-center justify-center p-4">
+          <div className="bg-zinc-900 rounded-2xl max-w-md w-full p-5 space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex justify-between items-center">
+              <h3 className="text-white font-bold">Aperçu ({filePreviews.length})</h3>
+              <button onClick={cancelPreview} className="text-zinc-400 hover:text-white">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 max-h-[50vh] overflow-y-auto">
+              {filePreviews.map((fp, i) => (
+                <div key={i} className="relative aspect-square rounded-lg overflow-hidden bg-zinc-800">
+                  {fp.type === 'video' ? (
+                    <video src={fp.preview} className="w-full h-full object-cover" muted />
+                  ) : (
+                    <img src={fp.preview} alt="" className="w-full h-full object-cover" />
+                  )}
+                  <button
+                    onClick={() => removePreviewFile(i)}
+                    className="absolute top-1 right-1 bg-red-500 rounded-full p-1"
+                  >
+                    <X className="w-3 h-3 text-white" />
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            <button
+              onClick={confirmUpload}
+              className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3 rounded-xl"
+            >
+              Publier
+            </button>
+          </div>
+        </div>
+      )}
+
+      {isUploadingFromGallery && (
+        <div className="fixed inset-0 z-[130] bg-black/90 flex items-center justify-center p-4">
+          <div className="bg-zinc-900 rounded-2xl p-6 max-w-sm w-full space-y-4">
+            <h3 className="text-white font-bold text-center">{uploadStatus || 'Upload en cours...'}</h3>
+            <div className="h-2 bg-zinc-800 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-emerald-500 transition-all"
+                style={{ width: `${uploadProgress}%` }}
+              />
+            </div>
+            <p className="text-zinc-400 text-xs text-center">{uploadProgress}%</p>
+          </div>
+        </div>
+      )}
+
+      {showStoryViewer && stories.length > 0 && (
+        <StoryViewer
+          stories={stories}
+          currentIndex={storyViewerIndex}
+          onClose={() => setShowStoryViewer(false)}
+          onStoryDeleted={handleStoryDeleted}
+          userId={userId}
+          onRefreshStories={refreshStories}
+        />
+      )}
+
+      {showPortfolioManager && (
+        <div className="fixed inset-0 z-[120] bg-black/90 flex items-center justify-center p-4">
+          <div className="bg-zinc-900 rounded-2xl max-w-md w-full p-5 space-y-4 max-h-[90vh] overflow-y-auto">
+            <div className="flex justify-between items-center">
+              <h3 className="text-white font-bold">Portfolio ({portfolioPosts.length})</h3>
+              <button onClick={() => setShowPortfolioManager(false)} className="text-zinc-400 hover:text-white">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <input
+              ref={portfolioInputRef}
+              type="file"
+              accept="image/*,video/*"
+              multiple
+              onChange={handlePortfolioUpload}
+              className="hidden"
+            />
+            <button
+              onClick={() => portfolioInputRef.current?.click()}
+              disabled={uploadingPortfolio}
+              className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-3 rounded-xl flex items-center justify-center gap-2 disabled:opacity-50"
+            >
+              {uploadingPortfolio ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  Upload...
+                </>
+              ) : (
+                <>
+                  <Upload className="w-4 h-4" />
+                  Ajouter photo/vidéo
+                </>
+              )}
+            </button>
+
+            <div className="grid grid-cols-3 gap-2">
+              {portfolioPosts.map((post) => (
+                <div key={post.id} className="relative aspect-square bg-zinc-800 rounded-lg overflow-hidden">
+                  {post.media_type === 'video' ? (
+                    <video src={post.image_url} className="w-full h-full object-cover" muted playsInline preload="metadata" />
+                  ) : (
+                    <img src={post.image_url} alt="" className="w-full h-full object-cover" />
+                  )}
+                  <button
+                    onClick={() => setPortfolioDeleteConfirm(post.id)}
+                    className="absolute top-1 right-1 bg-red-500 rounded-full p-1"
+                  >
+                    <Trash2 className="w-3 h-3 text-white" />
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            {portfolioDeleteConfirm && (
+              <div className="bg-red-500/10 border border-red-500/30 rounded-xl p-3">
+                <p className="text-red-300 text-sm mb-2">Supprimer cette publication ?</p>
+                <div className="flex gap-2">
+                  <button
+                    onClick={() => {
+                      const post = portfolioPosts.find(p => p.id === portfolioDeleteConfirm);
+                      if (post) handleDeletePortfolioPost(post.id, post.image_url);
+                    }}
+                    className="flex-1 bg-red-600 text-white py-2 rounded-lg text-sm font-semibold"
+                  >
+                    Confirmer
+                  </button>
+                  <button
+                    onClick={() => setPortfolioDeleteConfirm(null)}
+                    className="flex-1 bg-zinc-800 text-white py-2 rounded-lg text-sm font-semibold"
+                  >
+                    Annuler
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {showFeedViewer && portfolioPosts.length > 0 && (
+        <PortfolioFeedViewer
+          posts={portfolioPosts}
+          initialIndex={Math.min(feedViewerIndex, portfolioPosts.length - 1)}
+          profile={profile}
+          onClose={() => setShowFeedViewer(false)}
+          onPostDeleted={handlePostDeleted}
+          onPostUpdated={handlePostUpdated}
+        />
+      )}
 
       <input
         ref={fileInputRef}
@@ -2305,292 +2456,6 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
         onChange={handleFileSelect}
         className="hidden"
       />
-
-      {showPreviewModal && filePreviews.length > 0 && (
-        <div className="fixed inset-0 z-[110] bg-black/80 flex items-center justify-center p-4">
-          <div className="bg-zinc-900 rounded-2xl p-6 max-w-2xl w-full max-h-[80vh] overflow-auto border border-zinc-700">
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="text-white font-bold text-lg">Aperçu</h3>
-              <button
-                onClick={cancelPreview}
-                className="text-zinc-400 hover:text-white transition p-1 rounded-full hover:bg-zinc-800"
-              >
-                <X className="w-6 h-6" />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-3 gap-3">
-              {filePreviews.map((item, i) => (
-                <div key={item.preview} className="relative aspect-square bg-zinc-800 rounded-lg overflow-hidden group">
-                  {item.type === 'video' ? (
-                    <video src={item.preview} className="w-full h-full object-cover" muted />
-                  ) : (
-                    <img src={item.preview} alt="" className="w-full h-full object-cover" />
-                  )}
-                  <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition flex items-center justify-center">
-                    <button
-                      onClick={() => removePreviewFile(i)}
-                      className="bg-red-600 hover:bg-red-700 rounded-full p-2 transition"
-                    >
-                      <X className="w-5 h-5 text-white" />
-                    </button>
-                  </div>
-                  {item.type === 'video' && (
-                    <div className="absolute top-2 left-2 bg-black/60 text-white text-[10px] px-2 py-0.5 rounded-full flex items-center gap-1">
-                      <Play className="w-3 h-3 fill-white" />
-                      <span>Vidéo</span>
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-
-            <div className="flex gap-3 mt-4">
-              <button
-                onClick={confirmUpload}
-                className="flex-1 bg-emerald-500 hover:bg-emerald-600 text-white font-semibold py-3 rounded-xl transition flex items-center justify-center gap-2"
-              >
-                <Upload className="w-4 h-4" />
-                <span>Publier {filePreviews.length} story{filePreviews.length > 1 ? 's' : ''}</span>
-              </button>
-              <button
-                onClick={cancelPreview}
-                className="flex-1 bg-zinc-800 hover:bg-zinc-700 text-white font-semibold py-3 rounded-xl transition"
-              >
-                Annuler
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {showStoryViewer && stories.length > 0 && (
-        <StoryViewer
-          stories={stories}
-          onClose={() => setShowStoryViewer(false)}
-          currentIndex={storyViewerIndex}
-          onStoryDeleted={handleStoryDeleted}
-          userId={userId}
-          onRefreshStories={refreshStories}
-        />
-      )}
-
-      {isUploadingFromGallery && uploadingStories && (
-        <div className="fixed inset-0 z-[120] bg-black/50 flex items-center justify-center">
-          <div className="bg-zinc-900 border border-zinc-700 rounded-2xl p-6 max-w-sm w-full mx-4 shadow-2xl">
-            <div className="flex flex-col items-center text-center">
-              <div className="relative w-16 h-16 mb-4">
-                <div className="absolute inset-0 rounded-full border-4 border-zinc-700" />
-                <div className="absolute inset-0 rounded-full border-4 border-emerald-500 border-t-transparent animate-spin" />
-                <div className="absolute inset-0 flex items-center justify-center">
-                  <Upload className="w-6 h-6 text-emerald-400" />
-                </div>
-              </div>
-
-              <h3 className="text-white font-bold text-lg mb-1">Publication</h3>
-              <p className="text-zinc-400 text-sm mb-3">{uploadStatus || 'Téléchargement...'}</p>
-
-              <div className="w-full bg-zinc-800 rounded-full h-2 overflow-hidden">
-                <div
-                  className="h-full bg-gradient-to-r from-emerald-500 to-emerald-400 rounded-full transition-all duration-300"
-                  style={{ width: `${uploadProgress}%` }}
-                />
-              </div>
-              <p className="text-zinc-500 text-xs mt-2">{uploadProgress}%</p>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {showPortfolioManager && (
-        <div
-          translate="no"
-          className="fixed inset-0 z-[130] bg-black/90 flex items-center justify-center p-3 sm:p-4"
-          onClick={() => setShowPortfolioManager(false)}
-        >
-          <div
-            className="bg-zinc-900 rounded-2xl w-full max-w-3xl max-h-[90vh] flex flex-col border border-zinc-700 shadow-2xl overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between p-4 border-b border-zinc-800 flex-shrink-0">
-              <div className="flex items-center gap-2 min-w-0">
-                <Grid3x3 className="w-5 h-5 text-emerald-400 flex-shrink-0" />
-                <h3 className="text-white font-bold text-lg truncate">Mes réalisations</h3>
-                <span className="text-zinc-500 text-xs flex-shrink-0">
-                  {portfolioPosts.length} photo{portfolioPosts.length > 1 ? 's' : ''}
-                </span>
-              </div>
-              <button
-                onClick={() => setShowPortfolioManager(false)}
-                className="text-zinc-400 hover:text-white transition p-1 rounded-lg hover:bg-zinc-800 flex-shrink-0"
-              >
-                <X className="w-6 h-6" />
-              </button>
-            </div>
-
-            <div className="p-4 border-b border-zinc-800 flex-shrink-0">
-              <input
-                ref={portfolioInputRef}
-                type="file"
-                accept="image/*,video/*"
-                multiple
-                onChange={handlePortfolioUpload}
-                className="hidden"
-              />
-              <button
-                onClick={() => portfolioInputRef.current?.click()}
-                disabled={uploadingPortfolio}
-                className="w-full flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-3 rounded-xl text-sm transition disabled:opacity-50"
-              >
-                {uploadingPortfolio ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    Téléchargement...
-                  </>
-                ) : (
-                  <>
-                    <Plus className="w-4 h-4" />
-                    Ajouter des photos de mes coiffures
-                  </>
-                )}
-              </button>
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-3">
-              {portfolioPosts.length === 0 ? (
-                <div className="flex flex-col items-center justify-center py-16 text-center px-6">
-                  <div className="w-16 h-16 rounded-full border-2 border-dashed border-zinc-700 flex items-center justify-center mb-3">
-                    <ImageIcon className="w-7 h-7 text-zinc-600" />
-                  </div>
-                  <p className="text-white font-semibold text-sm">Aucune réalisation</p>
-                  <p className="text-zinc-500 text-xs mt-1">
-                    Ajoutez vos plus belles coiffures pour les montrer à vos clients
-                  </p>
-                </div>
-              ) : (
-                <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                  {portfolioPosts.map((post, index) => (
-                    <div
-                      key={post.id}
-                      onClick={() => {
-                        setFeedViewerIndex(index);
-                        setShowFeedViewer(true);
-                      }}
-                      className="relative aspect-square bg-zinc-800 rounded-xl overflow-hidden group cursor-pointer active:scale-95 transition"
-                    >
-                      {post.media_type === 'video' ? (
-                        <video
-                          src={post.image_url}
-                          className="w-full h-full object-cover"
-                          muted
-                          playsInline
-                          preload="metadata"
-                        />
-                      ) : (
-                        <img
-                          src={post.image_url}
-                          alt=""
-                          className="w-full h-full object-cover"
-                          loading="lazy"
-                        />
-                      )}
-
-                      <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent opacity-100 transition flex items-end p-2 pointer-events-none">
-                        <div className="flex items-center gap-3 text-white text-xs font-bold">
-                          <span className="flex items-center gap-1">
-                            <Heart className="w-3.5 h-3.5 fill-white" />
-                            {post.like_count || 0}
-                          </span>
-                          <span className="flex items-center gap-1">
-                            <MessageCircle className="w-3.5 h-3.5 fill-white" />
-                            {post.comment_count || 0}
-                          </span>
-                          <span className="flex items-center gap-1">
-                            <Eye className="w-3.5 h-3.5" />
-                            {post.view_count || 0}
-                          </span>
-                        </div>
-                      </div>
-
-                      {post.media_type === 'video' && (
-                        <div className="absolute top-2 left-2 bg-black/70 text-white text-[10px] px-2 py-0.5 rounded-full flex items-center gap-1 pointer-events-none">
-                          <Play className="w-3 h-3 fill-white" />
-                          Vidéo
-                        </div>
-                      )}
-
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setPortfolioDeleteConfirm(post.id);
-                        }}
-                        className="absolute top-2 right-2 bg-red-600/90 hover:bg-red-700 text-white rounded-full p-1.5 transition z-10"
-                        title="Supprimer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {portfolioPosts.length > 0 && (
-              <div className="px-4 py-3 border-t border-zinc-800 bg-zinc-950/50 flex-shrink-0">
-                <p className="text-zinc-500 text-xs text-center">
-                  💡 Touchez une photo pour voir les likes, commentaires et vues
-                </p>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {portfolioDeleteConfirm && (
-        <div
-          translate="no"
-          className="fixed inset-0 z-[140] bg-black/80 flex items-center justify-center p-4"
-          onClick={() => setPortfolioDeleteConfirm(null)}
-        >
-          <div
-            className="bg-zinc-900 rounded-2xl p-6 max-w-sm w-full border border-zinc-700 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h3 className="text-white font-bold text-lg mb-2">Supprimer cette réalisation ?</h3>
-            <p className="text-zinc-400 text-sm mb-4">
-              Cette action est irréversible. Les likes et vues sont conservés dans l'historique.
-            </p>
-            <div className="flex gap-3">
-              <button
-                onClick={() => {
-                  const post = portfolioPosts.find((p) => p.id === portfolioDeleteConfirm);
-                  if (post) handleDeletePortfolioPost(post.id, post.image_url);
-                }}
-                className="flex-1 bg-red-600 hover:bg-red-700 text-white font-semibold py-2.5 rounded-xl transition"
-              >
-                Supprimer
-              </button>
-              <button
-                onClick={() => setPortfolioDeleteConfirm(null)}
-                className="flex-1 bg-zinc-800 hover:bg-zinc-700 text-white font-semibold py-2.5 rounded-xl transition"
-              >
-                Annuler
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {showFeedViewer && portfolioPosts.length > 0 && (
-        <PortfolioFeedViewer
-          posts={portfolioPosts}
-          initialIndex={feedViewerIndex}
-          profile={profile}
-          onClose={() => setShowFeedViewer(false)}
-          onPostDeleted={handlePostDeleted}
-          onPostUpdated={handlePostUpdated}
-        />
-      )}
 
       {locationEditorNode}
     </div>

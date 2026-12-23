@@ -143,6 +143,11 @@ function formatDuration(minutes: number): string {
   return `${h} h ${m > 0 ? m + ' min' : ''}`.trim();
 }
 
+function isVideoUrl(url?: string | null): boolean {
+  if (!url) return false;
+  return /\.(mp4|webm|mov|avi|m4v)(\?|#|$)/i.test(url);
+}
+
 function SafeImage({
   src,
   alt,
@@ -232,7 +237,7 @@ function StoryViewer({
 
   useEffect(() => {
     const nextStory = stories[currentIndex + 1];
-    if (nextStory && !(nextStory.media_type === 'video' || nextStory.image_url?.match(/\.(mp4|webm|mov|avi)$/i))) {
+    if (nextStory && !(nextStory.media_type === 'video' || isVideoUrl(nextStory.image_url))) {
       const img = new Image();
       img.src = nextStory.image_url;
     }
@@ -261,7 +266,7 @@ function StoryViewer({
     setProgress(0);
   }, [currentIndex]);
 
-  const isVideo = !!currentStory && (currentStory.media_type === 'video' || !!currentStory.image_url?.match(/\.(mp4|webm|mov|avi)$/i));
+  const isVideo = !!currentStory && (currentStory.media_type === 'video' || isVideoUrl(currentStory.image_url));
 
   useEffect(() => {
     if (isVideo) return;
@@ -1366,19 +1371,31 @@ export default function PublicHomePage({
         .order('created_at', { ascending: false })
         .limit(500);
 
-      // ✅ CORRECTION : Accepter photos ET vidéos.
+      // ✅ CORRECTION : accepter photo OU vidéo comme publication valide
       const portfolioMap: Record<string, PortfolioPost[]> = {};
       (portfolioData || []).forEach((p: any) => {
-        const hasMedia =
-          (p.media_type === 'image' || p.media_type === 'video') &&
-          typeof p.image_url === 'string' &&
-          p.image_url.trim().length > 0;
+        if (!p.profile_id) return;
 
-        if (!hasMedia || !p.profile_id) return;
+        const url = typeof p.image_url === 'string' ? p.image_url.trim() : '';
+        const hasUrl = url.length > 0;
+        const isVideo = p.media_type === 'video' || isVideoUrl(url);
+        const isImage = p.media_type === 'image' || !isVideo;
+        const hasMedia = hasUrl && (isVideo || isImage);
+
+        if (!hasMedia) return;
+
+        const normalized: PortfolioPost = {
+          id: p.id,
+          profile_id: p.profile_id,
+          image_url: url,
+          media_type: isVideo ? 'video' : 'image',
+          like_count: p.like_count || 0,
+          created_at: p.created_at,
+        };
 
         if (!portfolioMap[p.profile_id]) portfolioMap[p.profile_id] = [];
         if (portfolioMap[p.profile_id].length < 6) {
-          portfolioMap[p.profile_id].push(p);
+          portfolioMap[p.profile_id].push(normalized);
         }
       });
       setPortfolioBySalon(portfolioMap);
@@ -1414,7 +1431,7 @@ export default function PublicHomePage({
         };
       });
 
-      // ✅ CORRECTION : Conditions d'éligibilité — photo de profil + localisation + au moins 1 publication (photo OU vidéo)
+      // ✅ CORRECTION : photo de profil + localisation + AU MOINS UNE publication (photo OU vidéo)
       const completeSalons = salonsWithStats.filter((salon) => {
         const hasProfilePhoto =
           typeof salon.avatar_url === 'string' && salon.avatar_url.trim().length > 0;
@@ -2452,7 +2469,13 @@ export default function PublicHomePage({
                       style={{ width: 'calc(33.333% - 2px)', aspectRatio: '1 / 1' }}
                     >
                       {post.media_type === 'video' ? (
-                        <video src={post.image_url} className="w-full h-full object-cover" muted />
+                        <video
+                          src={post.image_url}
+                          className="w-full h-full object-cover"
+                          muted
+                          playsInline
+                          preload="metadata"
+                        />
                       ) : (
                         <img
                           src={post.image_url}

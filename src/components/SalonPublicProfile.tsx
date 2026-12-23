@@ -81,6 +81,69 @@ function isSalonComplete(salon: any, posts: PortfolioPost[]): boolean {
   return hasAvatar && hasLocation && hasPost;
 }
 
+// ✅ Video TikTok-like component
+function TikTokVideo({
+  src,
+  active,
+  soundOn,
+  onSoundChange,
+  onEnded,
+  preload = 'auto',
+}: {
+  src: string;
+  active: boolean;
+  soundOn: boolean;
+  onSoundChange: (v: boolean) => void;
+  onEnded?: () => void;
+  preload?: 'none' | 'metadata' | 'auto';
+}) {
+  const ref = useRef<HTMLVideoElement>(null);
+
+  useEffect(() => {
+    const v = ref.current;
+    if (!v) return;
+
+    if (active) {
+      v.muted = !soundOn;
+      // Try to play immediately
+      const playPromise = v.play();
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch(() => {
+          // Browser blocked autoplay with sound → mute then try
+          v.muted = true;
+          onSoundChange(false);
+          v.play().catch(() => {});
+        });
+      }
+    } else {
+      // Out of viewport → pause & reset mute for next activation
+      v.pause();
+      v.currentTime = 0;
+      v.muted = true;
+    }
+  }, [active, soundOn, onSoundChange]);
+
+  useEffect(() => {
+    const v = ref.current;
+    if (!v) return;
+    v.muted = !soundOn;
+  }, [soundOn]);
+
+  return (
+    <video
+      ref={ref}
+      src={src}
+      className="w-full h-full object-contain"
+      playsInline
+      loop
+      preload={preload}
+      muted={!soundOn}
+      onEnded={onEnded}
+      style={{ backgroundColor: 'black' }}
+    />
+  );
+}
+
 export function SalonPublicProfile({
   salonId,
   initialPostId = null,
@@ -105,7 +168,7 @@ export function SalonPublicProfile({
   const [hidden, setHidden] = useState(false);
 
   const [feedIndex, setFeedIndex] = useState<number | null>(null);
-  const [feedSoundOn, setFeedSoundOn] = useState(false);
+  const [feedSoundOn, setFeedSoundOn] = useState(true);
 
   const [userRating, setUserRating] = useState<number | null>(null);
   const [hoverRating, setHoverRating] = useState<number | null>(null);
@@ -1107,7 +1170,7 @@ export function SalonPublicProfile({
   }
 
   // ═══════════════════════════════════════════════════════════
-  // 🎬 MODE FEED
+  // 🎬 MODE FEED (TikTok style - son activé par défaut)
   // ═══════════════════════════════════════════════════════════
   if (feedIndex !== null) {
     return (
@@ -1139,10 +1202,20 @@ export function SalonPublicProfile({
           ref={feedRef}
           className="h-full overflow-y-scroll snap-y snap-mandatory"
           style={{ scrollSnapType: 'y mandatory', WebkitOverflowScrolling: 'touch' }}
+          onScroll={(e) => {
+            const target = e.currentTarget;
+            const idx = Math.round(target.scrollTop / target.clientHeight);
+            if (idx !== feedIndex && idx >= 0 && idx < posts.length) {
+              setFeedIndex(idx);
+              // ✅ Reset sound to ON when changing video (TikTok style)
+              setFeedSoundOn(true);
+            }
+          }}
         >
           {posts.map((post, index) => {
             const isLiked = userLikes.has(post.id);
             const isVideo = post.media_type === 'video';
+            const isActive = index === feedIndex;
 
             return (
               <div
@@ -1153,13 +1226,11 @@ export function SalonPublicProfile({
               >
                 <div className="absolute inset-0 flex items-center justify-center bg-black">
                   {isVideo ? (
-                    <video
+                    <TikTokVideo
                       src={post.image_url}
-                      className="max-w-full max-h-full object-contain"
-                      loop
-                      playsInline
-                      autoPlay={index === feedIndex}
-                      muted={!feedSoundOn}
+                      active={isActive}
+                      soundOn={feedSoundOn}
+                      onSoundChange={setFeedSoundOn}
                     />
                   ) : (
                     <img
