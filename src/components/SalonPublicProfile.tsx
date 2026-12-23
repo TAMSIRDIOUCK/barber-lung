@@ -71,13 +71,13 @@ function getDeviceId(): string {
   return deviceId;
 }
 
-// 🔥 VÉRIFICATION DES 3 CONDITIONS OBLIGATOIRES
+// ✅ VÉRIFICATION DES 3 CONDITIONS OBLIGATOIRES (photo/vidéo = 1 publication valide)
 function isSalonComplete(salon: any, posts: PortfolioPost[]): boolean {
   if (!salon) return false;
   const hasAvatar = !!salon.avatar_url && salon.avatar_url.trim() !== '';
-  const hasLocation = !!salon.latitude && !!salon.longitude && 
+  const hasLocation = !!salon.latitude && !!salon.longitude &&
                      salon.latitude !== 0 && salon.longitude !== 0;
-  const hasPost = posts && posts.length > 0;
+  const hasPost = Array.isArray(posts) && posts.length > 0;
   return hasAvatar && hasLocation && hasPost;
 }
 
@@ -101,8 +101,7 @@ export function SalonPublicProfile({
   const [profileTab, setProfileTab] = useState<'grid' | 'reels'>('grid');
   const [following, setFollowing] = useState(initialFollowing);
   const [userLikes, setUserLikes] = useState<Set<string>>(new Set());
-  
-  // 🔥 État qui détermine si le profil doit être totalement masqué
+
   const [hidden, setHidden] = useState(false);
 
   const [feedIndex, setFeedIndex] = useState<number | null>(null);
@@ -296,8 +295,8 @@ export function SalonPublicProfile({
         if (cancelled) return;
 
         const postIds = (postsData || []).map((p: any) => p.id);
-        let likesCountMap: Record<string, number> = {};
-        let commentsCountMap: Record<string, number> = {};
+        const likesCountMap: Record<string, number> = {};
+        const commentsCountMap: Record<string, number> = {};
 
         if (postIds.length > 0) {
           const { data: likesData } = await supabase
@@ -330,7 +329,6 @@ export function SalonPublicProfile({
           comment_count: commentsCountMap[p.id] ?? (p.comment_count || 0),
         }));
 
-        // 🔥 VÉRIFICATION STRICTE : profil incomplet = masqué TOTALEMENT
         const complete = isSalonComplete(enrichedSalon, postsWithRealCounts);
         const isOwn = isAuthenticated && currentUserId === enrichedSalon.user_id;
 
@@ -342,6 +340,15 @@ export function SalonPublicProfile({
 
         setSalon(enrichedSalon);
         setPosts(postsWithRealCounts);
+
+        // ✅ Si l'utilisateur n'a publié qu'une seule vidéo (et aucune photo),
+        // on ouvre automatiquement l'onglet VIDÉOS pour la rendre visible directement
+        const onlyVideos = postsWithRealCounts.length > 0 &&
+                           postsWithRealCounts.every((p: PortfolioPost) => p.media_type === 'video');
+        if (onlyVideos) {
+          savedProfileTabRef.current = 'reels';
+          setProfileTab('reels');
+        }
 
         try {
           const { data: storiesData } = await supabase
@@ -959,9 +966,6 @@ export function SalonPublicProfile({
     }
   };
 
-  // ═══════════════════════════════════════════════════════
-  // 🔥 AFFICHAGE : si hidden → null (écran totalement vide)
-  // ═══════════════════════════════════════════════════════
   if (hidden || !salon) {
     return null;
   }
@@ -1408,7 +1412,7 @@ export function SalonPublicProfile({
   }
 
   // ═══════════════════════════════════════════════════════════
-  // 👤 PAGE PROFIL (seulement si isComplete = true)
+  // 👤 PAGE PROFIL
   // ═══════════════════════════════════════════════════════════
   return (
     <div translate="no" className="min-h-full bg-black text-white pb-20">
@@ -1654,6 +1658,17 @@ export function SalonPublicProfile({
                     <Grid3x3 className="w-7 h-7 text-zinc-600" />
                   </div>
                   <p className="text-white font-semibold text-sm">Aucune photo</p>
+                  {reelsPosts.length > 0 && (
+                    <button
+                      onClick={() => {
+                        savedProfileTabRef.current = 'reels';
+                        setProfileTab('reels');
+                      }}
+                      className="mt-3 text-emerald-400 text-xs font-semibold underline"
+                    >
+                      Voir les {reelsPosts.length} vidéo{reelsPosts.length > 1 ? 's' : ''}
+                    </button>
+                  )}
                 </div>
               ) : (
                 <div className="grid grid-cols-3 gap-0.5">
@@ -1698,6 +1713,17 @@ export function SalonPublicProfile({
                     <Music className="w-7 h-7 text-zinc-600" />
                   </div>
                   <p className="text-white font-semibold text-sm">Aucune vidéo</p>
+                  {gridPosts.length > 0 && (
+                    <button
+                      onClick={() => {
+                        savedProfileTabRef.current = 'grid';
+                        setProfileTab('grid');
+                      }}
+                      className="mt-3 text-emerald-400 text-xs font-semibold underline"
+                    >
+                      Voir les {gridPosts.length} photo{gridPosts.length > 1 ? 's' : ''}
+                    </button>
+                  )}
                 </div>
               ) : (
                 <div className="grid grid-cols-3 gap-0.5">
@@ -1707,9 +1733,15 @@ export function SalonPublicProfile({
                       onClick={() => openFeedAtPost(post.id)}
                       className="relative aspect-[9/16] bg-zinc-900 group overflow-hidden"
                     >
-                      <video src={post.image_url} className="w-full h-full object-cover" muted />
-                      <div className="absolute top-2 right-2 text-white">
-                        <Play className="w-4 h-4 fill-white" />
+                      <video
+                        src={post.image_url}
+                        className="w-full h-full object-cover"
+                        muted
+                        playsInline
+                        preload="metadata"
+                      />
+                      <div className="absolute top-2 right-2 text-white bg-black/50 rounded-full p-1">
+                        <Play className="w-3.5 h-3.5 fill-white" />
                       </div>
                       <div className="absolute bottom-1.5 left-1.5 flex items-center gap-1 text-white text-xs font-semibold drop-shadow-lg">
                         <Eye className="w-3.5 h-3.5" />
