@@ -2,7 +2,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Edit2, Camera, MapPin, Star, Plus, X, Upload, Save, ChevronLeft,
-  ChevronRight, Scissors, Trash2, Play, Loader2, Eye, Heart, Clock,
+  ChevronRight, Scissors, Trash2, Play, Loader2, Eye, EyeOff, Heart, Clock,
   Grid3x3, Image as ImageIcon, MessageCircle, Send, Volume2, VolumeX, Music
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
@@ -562,7 +562,7 @@ function StoryViewer({
 }
 
 // ═══════════════════════════════════════════════════════════════════
-// 🔥 PORTFOLIO FEED VIEWER (TikTok-like)
+// 🔥 PORTFOLIO FEED VIEWER
 // ═══════════════════════════════════════════════════════════════════
 function PortfolioFeedViewer({
   posts,
@@ -1135,6 +1135,9 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
   const [videoThumbnails, setVideoThumbnails] = useState<Record<string, string>>({});
   const thumbJobsRef = useRef<Set<string>>(new Set());
 
+  // ✅ Photos masquées par défaut (id → révélée)
+  const [revealedPhotos, setRevealedPhotos] = useState<Record<string, boolean>>({});
+
   const MAX_STORIES = 10;
   const MAX_FILE_SIZE = 50 * 1024 * 1024;
 
@@ -1475,6 +1478,9 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
       }));
 
       setPortfolioPosts(postsWithCounts);
+
+      // ✅ Réinitialiser les révélations (toutes les photos masquées par défaut)
+      setRevealedPhotos({});
 
       postsWithCounts
         .filter((p: any) => p.media_type === 'video')
@@ -2039,7 +2045,7 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
 
   return (
     <div translate="no" className="bg-zinc-900 border border-zinc-700 rounded-2xl overflow-hidden mb-4">
-      {/* ✅ En-tête compact sur une seule ligne */}
+      {/* En-tête compact */}
       <div className="flex items-center gap-3 p-3">
         <div className="relative flex-shrink-0">
           <div className="w-14 h-14 rounded-full overflow-hidden bg-zinc-800 border-2 border-zinc-700">
@@ -2083,7 +2089,7 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
         </div>
       </div>
 
-      {/* ✅ Stats compactes sur une seule ligne */}
+      {/* Stats compactes */}
       <div className="flex items-center gap-3 px-3 py-2 border-y border-zinc-800 text-xs">
         <span className="text-zinc-400"><b className="text-white">{salonStats.followers}</b> abonnés</span>
         <span className="text-zinc-400"><b className="text-white">{salonStats.following}</b> suivis</span>
@@ -2098,12 +2104,10 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
         </span>
       </div>
 
-      {/* ✅ Description compacte */}
       {profile.description && (
         <p className="text-zinc-400 text-xs px-3 py-2 line-clamp-2">{profile.description}</p>
       )}
 
-      {/* ✅ Actions rapides */}
       <div className="flex gap-2 px-3 pb-3">
         <button
           onClick={openGallery}
@@ -2128,7 +2132,7 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
         )}
       </div>
 
-      {/* ✅ Stories */}
+      {/* Stories */}
       {stories.length > 0 && (
         <div className="px-3 pb-3">
           <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-none">
@@ -2175,14 +2179,47 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
         </div>
       )}
 
-      {/* ✅ Portfolio */}
+      {/* ✅ Portfolio avec photos masquées par défaut */}
       {portfolioPosts.length > 0 && (
         <div className="px-3 pb-3">
           <div className="grid grid-cols-4 gap-1">
             {portfolioPosts.map((post, index) => {
               const isVideoPost = post.media_type === 'video';
               const poster = videoThumbnails[`post:${post.id}`];
+              const isPhoto = !isVideoPost;
+              const isRevealed = !!revealedPhotos[post.id];
 
+              // ✅ Si photo non révélée → afficher un bouton masqué
+              if (isPhoto && !isRevealed) {
+                return (
+                  <button
+                    key={post.id}
+                    onClick={() =>
+                      setRevealedPhotos((prev) => ({ ...prev, [post.id]: true }))
+                    }
+                    className="relative aspect-square bg-zinc-800 rounded-lg overflow-hidden flex items-center justify-center group"
+                  >
+                    {/* Fond flouté de la photo */}
+                    <img
+                      src={post.image_url}
+                      alt=""
+                      className="absolute inset-0 w-full h-full object-cover blur-xl scale-110 opacity-40"
+                      aria-hidden
+                    />
+                    {/* Overlay sombre + icône œil */}
+                    <div className="relative z-10 flex flex-col items-center gap-1 text-white">
+                      <div className="w-7 h-7 rounded-full bg-black/60 backdrop-blur-sm flex items-center justify-center">
+                        <Eye className="w-4 h-4 text-white" />
+                      </div>
+                      <span className="text-[8px] font-semibold drop-shadow">
+                        Voir
+                      </span>
+                    </div>
+                  </button>
+                );
+              }
+
+              // ✅ Photo révélée ou vidéo → affichage normal
               return (
                 <button
                   key={post.id}
@@ -2209,6 +2246,20 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
                       <div className="w-6 h-6 rounded-full bg-black/50 flex items-center justify-center">
                         <Play className="w-3 h-3 fill-white text-white ml-0.5" />
                       </div>
+                    </div>
+                  )}
+
+                  {/* Petit bouton pour remasquer la photo */}
+                  {isPhoto && isRevealed && (
+                    <div
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setRevealedPhotos((prev) => ({ ...prev, [post.id]: false }));
+                      }}
+                      className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/60 backdrop-blur-sm flex items-center justify-center z-10"
+                      title="Masquer"
+                    >
+                      <EyeOff className="w-3 h-3 text-white" />
                     </div>
                   )}
 
@@ -2325,6 +2376,11 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
               {portfolioPosts.map((post) => {
                 const isVideoPost = post.media_type === 'video';
                 const poster = videoThumbnails[`post:${post.id}`];
+                const isPhoto = !isVideoPost;
+                const isRevealed = !!revealedPhotos[post.id];
+
+                // ✅ Dans le gestionnaire, les photos sont aussi masquées par défaut
+                const showRealImage = isVideoPost || isRevealed;
 
                 return (
                   <div key={post.id} className="relative aspect-square bg-zinc-800 rounded-lg overflow-hidden">
@@ -2336,8 +2392,28 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
                           <Play className="w-7 h-7 text-white/60 fill-white/60" />
                         </div>
                       )
-                    ) : (
+                    ) : isRevealed ? (
                       <img src={post.image_url} alt="" className="w-full h-full object-cover" />
+                    ) : (
+                      <>
+                        <img
+                          src={post.image_url}
+                          alt=""
+                          className="absolute inset-0 w-full h-full object-cover blur-xl scale-110 opacity-40"
+                          aria-hidden
+                        />
+                        <button
+                          onClick={() =>
+                            setRevealedPhotos((prev) => ({ ...prev, [post.id]: true }))
+                          }
+                          className="relative z-10 w-full h-full flex flex-col items-center justify-center gap-1 text-white"
+                        >
+                          <div className="w-7 h-7 rounded-full bg-black/60 backdrop-blur-sm flex items-center justify-center">
+                            <Eye className="w-4 h-4 text-white" />
+                          </div>
+                          <span className="text-[9px] font-semibold">Voir</span>
+                        </button>
+                      </>
                     )}
 
                     {isVideoPost && (
@@ -2346,6 +2422,19 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
                           <Play className="w-3.5 h-3.5 fill-white text-white ml-0.5" />
                         </div>
                       </div>
+                    )}
+
+                    {isPhoto && isRevealed && (
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setRevealedPhotos((prev) => ({ ...prev, [post.id]: false }));
+                        }}
+                        className="absolute top-1 left-1 w-5 h-5 rounded-full bg-black/60 backdrop-blur-sm flex items-center justify-center z-10"
+                        title="Masquer"
+                      >
+                        <EyeOff className="w-3 h-3 text-white" />
+                      </button>
                     )}
 
                     <button
