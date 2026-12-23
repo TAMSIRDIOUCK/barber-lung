@@ -2,7 +2,7 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Edit2, Camera, MapPin, Star, Plus, X, Upload, Save, ChevronLeft,
-  ChevronRight, Scissors, Trash2, Play, Loader2, Eye, EyeOff, Heart, Clock,
+  ChevronRight, Scissors, Trash2, Play, Loader2, Eye, Heart, Clock,
   Grid3x3, Image as ImageIcon, MessageCircle, Send, Volume2, VolumeX, Music
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
@@ -1135,8 +1135,9 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
   const [videoThumbnails, setVideoThumbnails] = useState<Record<string, string>>({});
   const thumbJobsRef = useRef<Set<string>>(new Set());
 
-  // ✅ Photos masquées par défaut (id → révélée)
-  const [revealedPhotos, setRevealedPhotos] = useState<Record<string, boolean>>({});
+  // ✅ Photos masquées complètement par défaut
+  const [photosRevealed, setPhotosRevealed] = useState(false);
+  const [portfolioManagerPhotosRevealed, setPortfolioManagerPhotosRevealed] = useState(false);
 
   const MAX_STORIES = 10;
   const MAX_FILE_SIZE = 50 * 1024 * 1024;
@@ -1479,8 +1480,9 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
 
       setPortfolioPosts(postsWithCounts);
 
-      // ✅ Réinitialiser les révélations (toutes les photos masquées par défaut)
-      setRevealedPhotos({});
+      // ✅ Réinitialiser : photos complètement masquées
+      setPhotosRevealed(false);
+      setPortfolioManagerPhotosRevealed(false);
 
       postsWithCounts
         .filter((p: any) => p.media_type === 'video')
@@ -2043,6 +2045,9 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
     );
   }
 
+  const photos = portfolioPosts.filter((p) => p.media_type !== 'video');
+  const videos = portfolioPosts.filter((p) => p.media_type === 'video');
+
   return (
     <div translate="no" className="bg-zinc-900 border border-zinc-700 rounded-2xl overflow-hidden mb-4">
       {/* En-tête compact */}
@@ -2089,7 +2094,7 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
         </div>
       </div>
 
-      {/* Stats compactes */}
+      {/* Stats */}
       <div className="flex items-center gap-3 px-3 py-2 border-y border-zinc-800 text-xs">
         <span className="text-zinc-400"><b className="text-white">{salonStats.followers}</b> abonnés</span>
         <span className="text-zinc-400"><b className="text-white">{salonStats.following}</b> suivis</span>
@@ -2179,89 +2184,36 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
         </div>
       )}
 
-      {/* ✅ Portfolio avec photos masquées par défaut */}
-      {portfolioPosts.length > 0 && (
+      {/* ✅ Vidéos (toujours visibles avec miniatures) */}
+      {videos.length > 0 && (
         <div className="px-3 pb-3">
           <div className="grid grid-cols-4 gap-1">
-            {portfolioPosts.map((post, index) => {
-              const isVideoPost = post.media_type === 'video';
+            {videos.map((post) => {
               const poster = videoThumbnails[`post:${post.id}`];
-              const isPhoto = !isVideoPost;
-              const isRevealed = !!revealedPhotos[post.id];
+              const postIndex = portfolioPosts.findIndex(p => p.id === post.id);
 
-              // ✅ Si photo non révélée → afficher un bouton masqué
-              if (isPhoto && !isRevealed) {
-                return (
-                  <button
-                    key={post.id}
-                    onClick={() =>
-                      setRevealedPhotos((prev) => ({ ...prev, [post.id]: true }))
-                    }
-                    className="relative aspect-square bg-zinc-800 rounded-lg overflow-hidden flex items-center justify-center group"
-                  >
-                    {/* Fond flouté de la photo */}
-                    <img
-                      src={post.image_url}
-                      alt=""
-                      className="absolute inset-0 w-full h-full object-cover blur-xl scale-110 opacity-40"
-                      aria-hidden
-                    />
-                    {/* Overlay sombre + icône œil */}
-                    <div className="relative z-10 flex flex-col items-center gap-1 text-white">
-                      <div className="w-7 h-7 rounded-full bg-black/60 backdrop-blur-sm flex items-center justify-center">
-                        <Eye className="w-4 h-4 text-white" />
-                      </div>
-                      <span className="text-[8px] font-semibold drop-shadow">
-                        Voir
-                      </span>
-                    </div>
-                  </button>
-                );
-              }
-
-              // ✅ Photo révélée ou vidéo → affichage normal
               return (
                 <button
                   key={post.id}
                   onClick={() => {
-                    setFeedViewerIndex(index);
+                    setFeedViewerIndex(postIndex >= 0 ? postIndex : 0);
                     setShowFeedViewer(true);
                   }}
                   className="relative aspect-square bg-zinc-800 rounded-lg overflow-hidden"
                 >
-                  {isVideoPost ? (
-                    poster ? (
-                      <img src={poster} alt="" className="w-full h-full object-cover" loading="lazy" />
-                    ) : (
-                      <div className="w-full h-full bg-gradient-to-br from-zinc-800 to-zinc-900 flex items-center justify-center">
-                        <Play className="w-5 h-5 text-white/60 fill-white/60" />
-                      </div>
-                    )
+                  {poster ? (
+                    <img src={poster} alt="" className="w-full h-full object-cover" loading="lazy" />
                   ) : (
-                    <img src={post.image_url} alt="" className="w-full h-full object-cover" loading="lazy" />
-                  )}
-
-                  {isVideoPost && (
-                    <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                      <div className="w-6 h-6 rounded-full bg-black/50 flex items-center justify-center">
-                        <Play className="w-3 h-3 fill-white text-white ml-0.5" />
-                      </div>
+                    <div className="w-full h-full bg-gradient-to-br from-zinc-800 to-zinc-900 flex items-center justify-center">
+                      <Play className="w-5 h-5 text-white/60 fill-white/60" />
                     </div>
                   )}
 
-                  {/* Petit bouton pour remasquer la photo */}
-                  {isPhoto && isRevealed && (
-                    <div
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setRevealedPhotos((prev) => ({ ...prev, [post.id]: false }));
-                      }}
-                      className="absolute top-1 right-1 w-5 h-5 rounded-full bg-black/60 backdrop-blur-sm flex items-center justify-center z-10"
-                      title="Masquer"
-                    >
-                      <EyeOff className="w-3 h-3 text-white" />
+                  <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                    <div className="w-6 h-6 rounded-full bg-black/50 flex items-center justify-center">
+                      <Play className="w-3 h-3 fill-white text-white ml-0.5" />
                     </div>
-                  )}
+                  </div>
 
                   <div className="absolute bottom-0.5 left-1 flex items-center gap-0.5 text-white text-[8px] drop-shadow">
                     <Heart className="w-2 h-2 fill-white" />
@@ -2271,6 +2223,66 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
               );
             })}
           </div>
+        </div>
+      )}
+
+      {/* ✅ Photos complètement masquées par défaut → bouton flèche « Voir les photos » */}
+      {photos.length > 0 && (
+        <div className="px-3 pb-3">
+          {!photosRevealed ? (
+            <button
+              onClick={() => setPhotosRevealed(true)}
+              className="w-full flex items-center justify-between bg-zinc-800 hover:bg-zinc-700 rounded-xl px-3 py-2.5 transition"
+            >
+              <div className="flex items-center gap-2">
+                <div className="w-7 h-7 rounded-full bg-zinc-700 flex items-center justify-center">
+                  <ImageIcon className="w-3.5 h-3.5 text-zinc-300" />
+                </div>
+                <div className="text-left">
+                  <p className="text-white text-xs font-semibold">
+                    {photos.length} photo{photos.length > 1 ? 's' : ''}
+                  </p>
+                  <p className="text-zinc-500 text-[10px]">Touchez pour afficher</p>
+                </div>
+              </div>
+              <ChevronRight className="w-4 h-4 text-zinc-400" />
+            </button>
+          ) : (
+            <div>
+              <div className="flex items-center justify-between mb-2">
+                <p className="text-zinc-400 text-xs">
+                  Photos ({photos.length})
+                </p>
+                <button
+                  onClick={() => setPhotosRevealed(false)}
+                  className="flex items-center gap-1 text-[10px] text-zinc-500 hover:text-white transition"
+                >
+                  <ChevronLeft className="w-3 h-3" /> Masquer
+                </button>
+              </div>
+              <div className="grid grid-cols-4 gap-1">
+                {photos.map((post) => {
+                  const postIndex = portfolioPosts.findIndex(p => p.id === post.id);
+                  return (
+                    <button
+                      key={post.id}
+                      onClick={() => {
+                        setFeedViewerIndex(postIndex >= 0 ? postIndex : 0);
+                        setShowFeedViewer(true);
+                      }}
+                      className="relative aspect-square bg-zinc-800 rounded-lg overflow-hidden"
+                    >
+                      <img src={post.image_url} alt="" className="w-full h-full object-cover" loading="lazy" />
+                      <div className="absolute bottom-0.5 left-1 flex items-center gap-0.5 text-white text-[8px] drop-shadow">
+                        <Heart className="w-2 h-2 fill-white" />
+                        {post.like_count || 0}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -2372,81 +2384,90 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
               )}
             </button>
 
-            <div className="grid grid-cols-3 gap-2">
-              {portfolioPosts.map((post) => {
-                const isVideoPost = post.media_type === 'video';
-                const poster = videoThumbnails[`post:${post.id}`];
-                const isPhoto = !isVideoPost;
-                const isRevealed = !!revealedPhotos[post.id];
-
-                // ✅ Dans le gestionnaire, les photos sont aussi masquées par défaut
-                const showRealImage = isVideoPost || isRevealed;
-
-                return (
-                  <div key={post.id} className="relative aspect-square bg-zinc-800 rounded-lg overflow-hidden">
-                    {isVideoPost ? (
-                      poster ? (
-                        <img src={poster} alt="" className="w-full h-full object-cover" />
-                      ) : (
-                        <div className="w-full h-full bg-gradient-to-br from-zinc-800 to-zinc-900 flex items-center justify-center">
-                          <Play className="w-7 h-7 text-white/60 fill-white/60" />
+            {/* ✅ Vidéos dans le gestionnaire (toujours visibles) */}
+            {portfolioPosts.filter(p => p.media_type === 'video').length > 0 && (
+              <div>
+                <p className="text-zinc-400 text-xs mb-1">Vidéos</p>
+                <div className="grid grid-cols-3 gap-2">
+                  {portfolioPosts.filter(p => p.media_type === 'video').map((post) => {
+                    const poster = videoThumbnails[`post:${post.id}`];
+                    return (
+                      <div key={post.id} className="relative aspect-square bg-zinc-800 rounded-lg overflow-hidden">
+                        {poster ? (
+                          <img src={poster} alt="" className="w-full h-full object-cover" />
+                        ) : (
+                          <div className="w-full h-full bg-gradient-to-br from-zinc-800 to-zinc-900 flex items-center justify-center">
+                            <Play className="w-7 h-7 text-white/60 fill-white/60" />
+                          </div>
+                        )}
+                        <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                          <div className="w-7 h-7 rounded-full bg-black/50 flex items-center justify-center">
+                            <Play className="w-3.5 h-3.5 fill-white text-white ml-0.5" />
+                          </div>
                         </div>
-                      )
-                    ) : isRevealed ? (
-                      <img src={post.image_url} alt="" className="w-full h-full object-cover" />
+                        <button
+                          onClick={() => setPortfolioDeleteConfirm(post.id)}
+                          className="absolute top-1 right-1 bg-red-500 rounded-full p-1 z-10"
+                        >
+                          <Trash2 className="w-3 h-3 text-white" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* ✅ Photos dans le gestionnaire (masquées par défaut) */}
+            {portfolioPosts.filter(p => p.media_type !== 'video').length > 0 && (
+              <div>
+                <div className="flex items-center justify-between mb-1">
+                  <p className="text-zinc-400 text-xs">
+                    Photos ({portfolioPosts.filter(p => p.media_type !== 'video').length})
+                  </p>
+                  <button
+                    onClick={() => setPortfolioManagerPhotosRevealed(v => !v)}
+                    className="flex items-center gap-1 text-[10px] text-emerald-400 hover:underline"
+                  >
+                    {portfolioManagerPhotosRevealed ? (
+                      <>
+                        <ChevronLeft className="w-3 h-3" /> Masquer
+                      </>
                     ) : (
                       <>
-                        <img
-                          src={post.image_url}
-                          alt=""
-                          className="absolute inset-0 w-full h-full object-cover blur-xl scale-110 opacity-40"
-                          aria-hidden
-                        />
-                        <button
-                          onClick={() =>
-                            setRevealedPhotos((prev) => ({ ...prev, [post.id]: true }))
-                          }
-                          className="relative z-10 w-full h-full flex flex-col items-center justify-center gap-1 text-white"
-                        >
-                          <div className="w-7 h-7 rounded-full bg-black/60 backdrop-blur-sm flex items-center justify-center">
-                            <Eye className="w-4 h-4 text-white" />
-                          </div>
-                          <span className="text-[9px] font-semibold">Voir</span>
-                        </button>
+                        Afficher <ChevronRight className="w-3 h-3" />
                       </>
                     )}
+                  </button>
+                </div>
 
-                    {isVideoPost && (
-                      <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                        <div className="w-7 h-7 rounded-full bg-black/50 flex items-center justify-center">
-                          <Play className="w-3.5 h-3.5 fill-white text-white ml-0.5" />
-                        </div>
+                {!portfolioManagerPhotosRevealed ? (
+                  <button
+                    onClick={() => setPortfolioManagerPhotosRevealed(true)}
+                    className="w-full flex items-center justify-between bg-zinc-800 hover:bg-zinc-700 rounded-xl px-3 py-2.5"
+                  >
+                    <span className="text-white text-xs font-semibold">
+                      Afficher les {portfolioPosts.filter(p => p.media_type !== 'video').length} photo(s)
+                    </span>
+                    <ChevronRight className="w-4 h-4 text-zinc-400" />
+                  </button>
+                ) : (
+                  <div className="grid grid-cols-3 gap-2">
+                    {portfolioPosts.filter(p => p.media_type !== 'video').map((post) => (
+                      <div key={post.id} className="relative aspect-square bg-zinc-800 rounded-lg overflow-hidden">
+                        <img src={post.image_url} alt="" className="w-full h-full object-cover" />
+                        <button
+                          onClick={() => setPortfolioDeleteConfirm(post.id)}
+                          className="absolute top-1 right-1 bg-red-500 rounded-full p-1 z-10"
+                        >
+                          <Trash2 className="w-3 h-3 text-white" />
+                        </button>
                       </div>
-                    )}
-
-                    {isPhoto && isRevealed && (
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setRevealedPhotos((prev) => ({ ...prev, [post.id]: false }));
-                        }}
-                        className="absolute top-1 left-1 w-5 h-5 rounded-full bg-black/60 backdrop-blur-sm flex items-center justify-center z-10"
-                        title="Masquer"
-                      >
-                        <EyeOff className="w-3 h-3 text-white" />
-                      </button>
-                    )}
-
-                    <button
-                      onClick={() => setPortfolioDeleteConfirm(post.id)}
-                      className="absolute top-1 right-1 bg-red-500 rounded-full p-1 z-10"
-                    >
-                      <Trash2 className="w-3 h-3 text-white" />
-                    </button>
+                    ))}
                   </div>
-                );
-              })}
-            </div>
+                )}
+              </div>
+            )}
 
             {portfolioDeleteConfirm && (
               <div className="bg-red-500/10 border border-red-500/30 rounded-xl p-3">
