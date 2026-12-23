@@ -9,7 +9,7 @@ import {
   Heart, Share2, Home, DollarSign, CalendarCheck,
   ChevronDown, Plus, Minus, Maximize2, User,
   Eye, UserPlus as UserPlusIcon, UserCheck, Lock, Clock, Route as RouteIcon, Loader2,
-  History, Volume2, VolumeX
+  History, Volume2, VolumeX, Play
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import SalonMapView, { type SalonMapHandle } from './SalonMapView';
@@ -146,6 +146,60 @@ function formatDuration(minutes: number): string {
 function isVideoUrl(url?: string | null): boolean {
   if (!url) return false;
   return /\.(mp4|webm|mov|avi|m4v)(\?|#|$)/i.test(url);
+}
+
+// ✅ Capture d'une frame vidéo → dataURL (poster)
+async function captureVideoThumbnail(url: string): Promise<string | null> {
+  return new Promise((resolve) => {
+    try {
+      const video = document.createElement('video');
+      video.src = url;
+      video.crossOrigin = 'anonymous';
+      video.muted = true;
+      video.playsInline = true;
+      video.preload = 'auto';
+
+      let settled = false;
+      const finish = (result: string | null) => {
+        if (settled) return;
+        settled = true;
+        try {
+          video.pause();
+          video.removeAttribute('src');
+          video.load();
+        } catch {}
+        resolve(result);
+      };
+
+      video.onloadeddata = () => {
+        try {
+          video.currentTime = Math.min(0.1, (video.duration || 1) / 10);
+        } catch {
+          finish(null);
+        }
+      };
+
+      video.onseeked = () => {
+        try {
+          const canvas = document.createElement('canvas');
+          canvas.width = video.videoWidth || 360;
+          canvas.height = video.videoHeight || 640;
+          const ctx = canvas.getContext('2d');
+          if (!ctx) return finish(null);
+          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+          finish(canvas.toDataURL('image/jpeg', 0.7));
+        } catch {
+          finish(null);
+        }
+      };
+
+      video.onerror = () => finish(null);
+
+      setTimeout(() => finish(null), 8000);
+    } catch {
+      resolve(null);
+    }
+  });
 }
 
 function SafeImage({
@@ -554,6 +608,10 @@ export default function PublicHomePage({
 
   const [showPublicProfile, setShowPublicProfile] = useState<string | null>(null);
   const [initialPostId, setInitialPostId] = useState<string | null>(null);
+
+  // ✅ Miniatures vidéo (portfolio)
+  const [videoThumbnails, setVideoThumbnails] = useState<Record<string, string>>({});
+  const thumbJobsRef = useRef<Set<string>>(new Set());
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -1371,7 +1429,6 @@ export default function PublicHomePage({
         .order('created_at', { ascending: false })
         .limit(500);
 
-      // ✅ CORRECTION : accepter photo OU vidéo comme publication valide
       const portfolioMap: Record<string, PortfolioPost[]> = {};
       (portfolioData || []).forEach((p: any) => {
         if (!p.profile_id) return;
@@ -1399,6 +1456,20 @@ export default function PublicHomePage({
         }
       });
       setPortfolioBySalon(portfolioMap);
+
+      // ✅ Générer miniatures vidéo pour tous les posts vidéo du portfolio
+      Object.values(portfolioMap)
+        .flat()
+        .filter((p) => p.media_type === 'video')
+        .slice(0, 30)
+        .forEach(async (p) => {
+          if (thumbJobsRef.current.has(p.id)) return;
+          thumbJobsRef.current.add(p.id);
+          const thumb = await captureVideoThumbnail(p.image_url);
+          if (thumb) {
+            setVideoThumbnails((prev) => ({ ...prev, [p.id]: thumb }));
+          }
+        });
 
       const salonsWithStats = (profiles || []).map((p) => {
         const isFollowed = userFollowingIds.has(p.id) || guestFollowingIdsSet.has(p.id);
@@ -1431,7 +1502,6 @@ export default function PublicHomePage({
         };
       });
 
-      // ✅ CORRECTION : photo de profil + localisation + AU MOINS UNE publication (photo OU vidéo)
       const completeSalons = salonsWithStats.filter((salon) => {
         const hasProfilePhoto =
           typeof salon.avatar_url === 'string' && salon.avatar_url.trim().length > 0;
@@ -2459,39 +2529,58 @@ export default function PublicHomePage({
 
               {posts.length > 0 ? (
                 <div className="flex gap-0.5 overflow-x-auto snap-x snap-mandatory scrollbar-none">
-                  {posts.map((post) => (
-                    <div
-                      key={post.id}
-                      onClick={() => {
-                        viewProfileWithPost(salon.id, post.id);
-                      }}
-                      className="relative flex-shrink-0 snap-start bg-zinc-800 cursor-pointer"
-                      style={{ width: 'calc(33.333% - 2px)', aspectRatio: '1 / 1' }}
-                    >
-                      {post.media_type === 'video' ? (
-                        <video
-                          src={post.image_url}
-                          className="w-full h-full object-cover"
-                          muted
-                          playsInline
-                          preload="metadata"
-                        />
-                      ) : (
-                        <img
-                          src={post.image_url}
-                          alt=""
-                          className="w-full h-full object-cover"
-                          loading="lazy"
-                        />
-                      )}
-                      {post.like_count > 0 && (
-                        <div className="absolute bottom-1.5 left-1.5 flex items-center gap-1 text-white text-xs font-semibold drop-shadow-lg">
-                          <Heart className="w-3.5 h-3.5 fill-white" />
-                          {post.like_count}
-                        </div>
-                      )}
-                    </div>
-                  ))}
+                  {posts.map((post) => {
+                    const isVideoPost = post.media_type === 'video';
+                    const poster = videoThumbnails[post.id];
+
+                    return (
+                      <div
+                        key={post.id}
+                        onClick={() => {
+                          viewProfileWithPost(salon.id, post.id);
+                        }}
+                        className="relative flex-shrink-0 snap-start bg-zinc-800 cursor-pointer"
+                        style={{ width: 'calc(33.333% - 2px)', aspectRatio: '1 / 1' }}
+                      >
+                        {isVideoPost ? (
+                          poster ? (
+                            <img
+                              src={poster}
+                              alt=""
+                              className="w-full h-full object-cover"
+                              loading="lazy"
+                            />
+                          ) : (
+                            <div className="w-full h-full bg-gradient-to-br from-zinc-800 to-zinc-900 flex items-center justify-center">
+                              <Play className="w-7 h-7 text-white/60 fill-white/60" />
+                            </div>
+                          )
+                        ) : (
+                          <img
+                            src={post.image_url}
+                            alt=""
+                            className="w-full h-full object-cover"
+                            loading="lazy"
+                          />
+                        )}
+
+                        {isVideoPost && (
+                          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                            <div className="w-8 h-8 rounded-full bg-black/50 backdrop-blur-sm flex items-center justify-center">
+                              <Play className="w-4 h-4 fill-white text-white ml-0.5" />
+                            </div>
+                          </div>
+                        )}
+
+                        {post.like_count > 0 && (
+                          <div className="absolute bottom-1.5 left-1.5 flex items-center gap-1 text-white text-xs font-semibold drop-shadow-lg">
+                            <Heart className="w-3.5 h-3.5 fill-white" />
+                            {post.like_count}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               ) : (
                 <div
