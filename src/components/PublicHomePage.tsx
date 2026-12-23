@@ -547,7 +547,6 @@ export default function PublicHomePage({
 
   const [showHistory, setShowHistory] = useState(false);
 
-  // 🔥 Écran plein écran du profil salon (overlay, ne démonte PAS PublicHomePage)
   const [showPublicProfile, setShowPublicProfile] = useState<string | null>(null);
   const [initialPostId, setInitialPostId] = useState<string | null>(null);
 
@@ -1367,12 +1366,15 @@ export default function PublicHomePage({
         .order('created_at', { ascending: false })
         .limit(500);
 
-      // Seules les vraies publications photo actives comptent pour l'éligibilité.
-      // Une vidéo seule ne suffit pas pour rendre un profil visible sur la page publique.
+      // ✅ CORRECTION : Accepter photos ET vidéos.
       const portfolioMap: Record<string, PortfolioPost[]> = {};
       (portfolioData || []).forEach((p: any) => {
-        const hasPhoto = p.media_type === 'image' && typeof p.image_url === 'string' && p.image_url.trim().length > 0;
-        if (!hasPhoto || !p.profile_id) return;
+        const hasMedia =
+          (p.media_type === 'image' || p.media_type === 'video') &&
+          typeof p.image_url === 'string' &&
+          p.image_url.trim().length > 0;
+
+        if (!hasMedia || !p.profile_id) return;
 
         if (!portfolioMap[p.profile_id]) portfolioMap[p.profile_id] = [];
         if (portfolioMap[p.profile_id].length < 6) {
@@ -1385,7 +1387,6 @@ export default function PublicHomePage({
         const isFollowed = userFollowingIds.has(p.id) || guestFollowingIdsSet.has(p.id);
         const isOwnProfile = isAuthenticated && currentUserId === p.user_id;
         const reviewData = reviewsMap[p.id];
-
         const slug = slugMap[p.user_id] || null;
 
         return {
@@ -1413,9 +1414,7 @@ export default function PublicHomePage({
         };
       });
 
-      // Conditions obligatoires pour apparaître sur la page publique :
-      // 1) photo de profil ; 2) adresse + coordonnées GPS valides ;
-      // 3) au moins une photo publiée et active dans portfolio_posts.
+      // ✅ CORRECTION : Conditions d'éligibilité — photo de profil + localisation + au moins 1 publication (photo OU vidéo)
       const completeSalons = salonsWithStats.filter((salon) => {
         const hasProfilePhoto =
           typeof salon.avatar_url === 'string' && salon.avatar_url.trim().length > 0;
@@ -1433,14 +1432,15 @@ export default function PublicHomePage({
           longitude <= 180 &&
           !(latitude === 0 && longitude === 0);
 
-        const hasPublishedPhoto = (portfolioMap[salon.id] || []).some(
+        const posts = portfolioMap[salon.id] || [];
+        const hasPublishedMedia = posts.some(
           (post) =>
-            post.media_type === 'image' &&
+            (post.media_type === 'image' || post.media_type === 'video') &&
             typeof post.image_url === 'string' &&
             post.image_url.trim().length > 0
         );
 
-        return hasProfilePhoto && hasLocation && hasPublishedPhoto;
+        return hasProfilePhoto && hasLocation && hasPublishedMedia;
       });
 
       const followedSalons = completeSalons.filter(s => s.is_following || s.is_own_profile);
@@ -1578,7 +1578,6 @@ export default function PublicHomePage({
     return () => { document.body.style.overflow = ''; };
   }, [mapFullscreen]);
 
-  // 🔥 Bloquer le scroll de la page quand le profil salon est ouvert
   useEffect(() => {
     if (showPublicProfile) {
       document.body.style.overflow = 'hidden';
@@ -2839,7 +2838,6 @@ export default function PublicHomePage({
 
       {renderSalonModal()}
 
-      {/* 🔥 OVERLAY : Profil salon (PublicHomePage reste monté → scroll préservé) */}
       {showPublicProfile && (
         <div className="fixed inset-0 z-[80] bg-zinc-950 overflow-y-auto">
           <SalonPublicProfile
