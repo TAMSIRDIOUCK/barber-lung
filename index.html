@@ -4,179 +4,266 @@
   <head>
     <meta charset="UTF-8" />
 
-    <!-- Vérification Google Search Console -->
+    <!-- Google Search Console -->
     <meta
       name="google-site-verification"
       content="ROmFiYwR6_GVXdCvSV67liZHNmqhFsQvOUCs-Hv0NyE"
     />
+
     <meta
       name="google-site-verification"
       content="google4451a6912b60d88e"
     />
 
-    <!-- Icônes -->
+    <!-- IDENTITÉ VISUELLE : LE COUPE -->
+    <!-- Icône navigateur -->
+    <link
+      rel="icon"
+      type="image/png"
+      sizes="32x32"
+      href="/assets/favicon-32.png"
+    />
+
+    <link
+      rel="icon"
+      type="image/png"
+      sizes="48x48"
+      href="/assets/favicon-48.png"
+    />
+
     <link
       rel="icon"
       type="image/png"
       sizes="192x192"
-      href="/logo.png"
+      href="/assets/app-icon-192.png"
     />
-    <link rel="icon" type="image/x-icon" href="/favicon.ico" />
+
+    <link
+      rel="icon"
+      type="image/png"
+      sizes="512x512"
+      href="/assets/app-icon.png"
+    />
+
+    <link
+      rel="shortcut icon"
+      href="/favicon.ico"
+    />
+
+    <!-- Icône iPhone et iPad -->
     <link
       rel="apple-touch-icon"
       sizes="180x180"
-      href="/apple-touch-icon.png"
+      href="/assets/apple-touch-icon.png"
     />
-    <link rel="shortcut icon" href="/logo.png" type="image/png" />
 
     <!-- PWA -->
-    <link rel="manifest" href="/manifest.webmanifest" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#050505" />
-    <meta name="apple-mobile-web-app-capable" content="yes" />
-    <meta name="apple-mobile-web-app-status-bar-style" content="black" />
-    <meta name="apple-mobile-web-app-title" content="LE COUPE" />
+    <link
+      rel="manifest"
+      href="/manifest.webmanifest"
+    />
+
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0"
+    />
+
+    <meta
+      name="theme-color"
+      content="#000000"
+    />
+
+    <meta
+      name="background-color"
+      content="#000000"
+    />
+
+    <meta
+      name="apple-mobile-web-app-capable"
+      content="yes"
+    />
+
+    <meta
+      name="apple-mobile-web-app-status-bar-style"
+      content="black"
+    />
+
+    <meta
+      name="apple-mobile-web-app-title"
+      content="LE COUPE"
+    />
 
     <!-- SEO -->
-    <title>LE COUPE – Réservation et gestion de salon de coiffure</title>
+    <title>
+      LE COUPE – Réservation et gestion de salon de coiffure
+    </title>
+
     <meta
       name="description"
       content="LE COUPE : réservez votre coupe chez un barber ou un salon de coiffure, et gérez vos services, revenus et réservations en ligne."
     />
-    <meta name="robots" content="index, follow" />
-    <link rel="canonical" href="https://lecoupe.store/" />
 
-    <!-- Partage WhatsApp, Facebook -->
-    <meta property="og:type" content="website" />
-    <meta property="og:site_name" content="LE COUPE" />
-    <meta property="og:locale" content="fr_FR" />
+    <meta
+      name="robots"
+      content="index, follow"
+    />
+
+    <meta
+      name="author"
+      content="LE COUPE"
+    />
+
+    <meta
+      name="application-name"
+      content="LE COUPE"
+    />
+
+    <link
+      rel="canonical"
+      href="https://lecoupe.store/"
+    />
+
+    <!-- Open Graph : WhatsApp, Facebook, Messenger -->
+    <meta
+      property="og:type"
+      content="website"
+    />
+
+    <meta
+      property="og:site_name"
+      content="LE COUPE"
+    />
+
+    <meta
+      property="og:locale"
+      content="fr_FR"
+    />
+
     <meta
       property="og:title"
-      content="LE COUPE – Salon de coiffure et barber"
+      content="LE COUPE – Réservation et gestion de coiffure"
     />
+
     <meta
       property="og:description"
-      content="Réservez votre coupe en ligne."
+      content="Réservez votre coupe en ligne chez un barber ou un salon de coiffure."
     />
-    <meta property="og:url" content="https://lecoupe.store/" />
-    <meta property="og:image" content="https://lecoupe.store/logo.png" />
-    <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:image" content="https://lecoupe.store/logo.png" />
+
+    <meta
+      property="og:url"
+      content="https://lecoupe.store/"
+    />
+
+    <meta
+      property="og:image"
+      content="https://lecoupe.store/assets/app-icon.png"
+    />
+
+    <meta
+      property="og:image:secure_url"
+      content="https://lecoupe.store/assets/app-icon.png"
+    />
+
+    <meta
+      property="og:image:type"
+      content="image/png"
+    />
+
+    <meta
+      property="og:image:width"
+      content="512"
+    />
+
+    <meta
+      property="og:image:height"
+      content="512"
+    />
+
+    <meta
+      property="og:image:alt"
+      content="Icône monochrome LE COUPE avec des ciseaux argentés sur fond noir"
+    />
+
+    <!-- Twitter / X -->
+    <meta
+      name="twitter:card"
+      content="summary_large_image"
+    />
+
+    <meta
+      name="twitter:title"
+      content="LE COUPE"
+    />
+
+    <meta
+      name="twitter:description"
+      content="Réservez votre coupe en ligne chez un barber ou un salon de coiffure."
+    />
+
+    <meta
+      name="twitter:image"
+      content="https://lecoupe.store/assets/app-icon.png"
+    />
 
     <!-- Données structurées Google -->
     <script type="application/ld+json">
-      {
-        "@context": "https://schema.org",
-        "@type": "WebSite",
-        "name": "LE COUPE",
-        "alternateName": ["LE COUPE", "lecoupe.store"],
-        "url": "https://lecoupe.store/",
-        "logo": "https://lecoupe.store/logo.png"
-      }
+    {
+      "@context": "https://schema.org",
+      "@type": "WebSite",
+      "name": "LE COUPE",
+      "alternateName": [
+        "LE COUPE",
+        "lecoupe.store"
+      ],
+      "url": "https://lecoupe.store/",
+      "image": "https://lecoupe.store/assets/app-icon.png"
+    }
     </script>
 
-    <!-- Bloquer Google Translate -->
-    <meta name="google" content="notranslate" />
-    <meta http-equiv="Content-Language" content="fr" />
+    <!-- Langue française -->
+    <meta
+      name="google"
+      content="notranslate"
+    />
 
-    <!-- Écran de démarrage LE COUPE -->
+    <meta
+      http-equiv="Content-Language"
+      content="fr"
+    />
+
+    <!-- Fond noir au chargement -->
     <style>
-      * {
-        box-sizing: border-box;
+      html {
+        background-color: #000000;
       }
 
-      html,
       body {
         margin: 0;
-        min-height: 100%;
-        background: #050505;
+        min-height: 100vh;
+        background-color: #000000;
       }
 
-      #app-splash {
-        position: fixed;
-        inset: 0;
-        z-index: 999999;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        background: #050505;
-        opacity: 1;
-        visibility: visible;
-        transition:
-          opacity 0.35s ease,
-          visibility 0.35s ease;
-      }
-
-      #app-splash.hide {
-        opacity: 0;
-        visibility: hidden;
-        pointer-events: none;
-      }
-
-      .splash-logo {
-        width: 116px;
-        height: 116px;
-        overflow: hidden;
-        position: relative;
-        border-radius: 27px;
-        background: #050505;
-      }
-
-      .splash-logo img {
-        position: absolute;
-        width: 440px;
-        max-width: none;
-        height: auto;
-        left: 0;
-        top: 50%;
-        transform: translate(-40px, -50%);
-        display: block;
-      }
-
-      .splash-title {
-        margin-top: 22px;
-        color: #ffffff;
-        font-family: Arial, Helvetica, sans-serif;
-        font-size: 25px;
-        font-weight: 700;
-        letter-spacing: 5px;
-        text-align: center;
-      }
-
-      @media (prefers-reduced-motion: reduce) {
-        #app-splash {
-          transition: none;
-        }
+      #root {
+        min-height: 100vh;
       }
     </style>
   </head>
 
-  <body class="notranslate" translate="no">
-
-    <!-- Écran de démarrage -->
-    <div id="app-splash">
-      <div class="splash-logo">
-        <img
-          src="/assets/logo.png"
-          alt="Logo LE COUPE"
-          fetchpriority="high"
-        />
-      </div>
-
-      <div class="splash-title">LE COUPE</div>
-    </div>
+  <body
+    class="notranslate"
+    translate="no"
+  >
 
     <!-- Application React -->
     <div id="root"></div>
 
-    <!-- Texte pour les moteurs de recherche sans JavaScript -->
+    <!-- Contenu de secours pour les moteurs de recherche -->
     <noscript>
-      <h1>LE COUPE – Salon de coiffure et barber</h1>
+      <h1>LE COUPE – Réservation et gestion de coiffure</h1>
+
       <p>
-        Réservez votre coupe en ligne chez un barber ou un salon
-        de coiffure. Gérez vos services, revenus, dépenses et
-        réservations clients.
+        Réservez votre coupe en ligne chez un barber
+        ou un salon de coiffure.
       </p>
     </noscript>
 
@@ -190,8 +277,11 @@
             "translated-ltr",
             "translated-rtl"
           );
+
           document.documentElement.classList.add("notranslate");
         }
+
+        cleanTranslatedClass();
 
         function removeGoogleNodes(root) {
           if (!root || !root.querySelectorAll) return;
@@ -201,13 +291,15 @@
               .querySelectorAll(
                 "#goog-gt-vt, #goog-gt-tt, .goog-te-banner-frame, .goog-te-balloon-frame, .skiptranslate"
               )
-              .forEach(function (el) {
-                el.remove();
+              .forEach(function (element) {
+                element.remove();
               });
 
-            root.querySelectorAll("font.google-src-text").forEach(
-              function (font) {
+            root
+              .querySelectorAll("font.google-src-text")
+              .forEach(function (font) {
                 var parent = font.parentNode;
+
                 if (!parent) return;
 
                 while (font.firstChild) {
@@ -215,9 +307,8 @@
                 }
 
                 parent.removeChild(font);
-              }
-            );
-          } catch (e) {}
+              });
+          } catch (error) {}
         }
 
         var observer = new MutationObserver(function (mutations) {
@@ -250,25 +341,11 @@
       })();
     </script>
 
-    <!-- Chargement de l'application -->
-    <script type="module" src="/src/main.tsx"></script>
-
-    <!-- Masquer l'écran de démarrage -->
-    <script>
-      window.addEventListener("load", function () {
-        setTimeout(function () {
-          var splash = document.getElementById("app-splash");
-
-          if (splash) {
-            splash.classList.add("hide");
-
-            setTimeout(function () {
-              splash.remove();
-            }, 400);
-          }
-        }, 1400);
-      });
-    </script>
+    <!-- Chargement de LE COUPE -->
+    <script
+      type="module"
+      src="/src/main.tsx"
+    ></script>
 
   </body>
 </html>
