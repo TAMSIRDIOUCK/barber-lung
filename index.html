@@ -4,7 +4,7 @@
   <head>
     <meta charset="UTF-8" />
 
-    <!-- Google Search Console -->
+    <!-- GOOGLE SEARCH CONSOLE -->
     <meta
       name="google-site-verification"
       content="ROmFiYwR6_GVXdCvSV67liZHNmqhFsQvOUCs-Hv0NyE"
@@ -15,49 +15,26 @@
       content="google4451a6912b60d88e"
     />
 
-    <!-- IDENTITÉ VISUELLE : LE COUPE -->
-    <!-- Icône navigateur -->
+    <!-- UNE SEULE IMAGE POUR TOUTE L'APPLICATION -->
     <link
       rel="icon"
       type="image/png"
-      sizes="32x32"
-      href="/assets/favicon-32.png"
-    />
-
-    <link
-      rel="icon"
-      type="image/png"
-      sizes="48x48"
-      href="/assets/favicon-48.png"
-    />
-
-    <link
-      rel="icon"
-      type="image/png"
-      sizes="192x192"
-      href="/assets/app-icon-192.png"
-    />
-
-    <link
-      rel="icon"
-      type="image/png"
-      sizes="512x512"
-      href="/assets/app-icon.png"
+      href="/assets/app-icon.png?v=3"
     />
 
     <link
       rel="shortcut icon"
-      href="/favicon.ico"
+      type="image/png"
+      href="/assets/app-icon.png?v=3"
     />
 
-    <!-- Icône iPhone et iPad -->
+    <!-- ICÔNE IPHONE / IPAD -->
     <link
       rel="apple-touch-icon"
-      sizes="180x180"
-      href="/assets/apple-touch-icon.png"
+      href="/assets/app-icon.png?v=3"
     />
 
-    <!-- PWA -->
+    <!-- APPLICATION PWA -->
     <link
       rel="manifest"
       href="/manifest.webmanifest"
@@ -78,6 +55,7 @@
       content="#000000"
     />
 
+    <!-- CONFIGURATION IPHONE -->
     <meta
       name="apple-mobile-web-app-capable"
       content="yes"
@@ -123,7 +101,7 @@
       href="https://lecoupe.store/"
     />
 
-    <!-- Open Graph : WhatsApp, Facebook, Messenger -->
+    <!-- IMAGE POUR WHATSAPP, FACEBOOK ET MESSENGER -->
     <meta
       property="og:type"
       content="website"
@@ -156,12 +134,12 @@
 
     <meta
       property="og:image"
-      content="https://lecoupe.store/assets/app-icon.png"
+      content="https://lecoupe.store/assets/app-icon.png?v=3"
     />
 
     <meta
       property="og:image:secure_url"
-      content="https://lecoupe.store/assets/app-icon.png"
+      content="https://lecoupe.store/assets/app-icon.png?v=3"
     />
 
     <meta
@@ -171,20 +149,20 @@
 
     <meta
       property="og:image:width"
-      content="512"
+      content="1024"
     />
 
     <meta
       property="og:image:height"
-      content="512"
+      content="1024"
     />
 
     <meta
       property="og:image:alt"
-      content="Icône monochrome LE COUPE avec des ciseaux argentés sur fond noir"
+      content="Logo LE COUPE : ciseaux argentés sur fond noir"
     />
 
-    <!-- Twitter / X -->
+    <!-- TWITTER / X -->
     <meta
       name="twitter:card"
       content="summary_large_image"
@@ -202,10 +180,10 @@
 
     <meta
       name="twitter:image"
-      content="https://lecoupe.store/assets/app-icon.png"
+      content="https://lecoupe.store/assets/app-icon.png?v=3"
     />
 
-    <!-- Données structurées Google -->
+    <!-- DONNÉES STRUCTURÉES GOOGLE -->
     <script type="application/ld+json">
     {
       "@context": "https://schema.org",
@@ -220,7 +198,7 @@
     }
     </script>
 
-    <!-- Langue française -->
+    <!-- LANGUE FRANÇAISE -->
     <meta
       name="google"
       content="notranslate"
@@ -231,7 +209,7 @@
       content="fr"
     />
 
-    <!-- Fond noir au chargement -->
+    <!-- STYLE GÉNÉRAL -->
     <style>
       html {
         background-color: #000000;
@@ -240,7 +218,6 @@
       body {
         margin: 0;
         min-height: 100vh;
-        background-color: #000000;
       }
 
       #root {
@@ -254,20 +231,22 @@
     translate="no"
   >
 
-    <!-- Application React -->
+    <!-- APPLICATION REACT -->
     <div id="root"></div>
 
-    <!-- Contenu de secours pour les moteurs de recherche -->
+    <!-- CONTENU DE SECOURS POUR GOOGLE -->
     <noscript>
       <h1>LE COUPE – Réservation et gestion de coiffure</h1>
 
       <p>
         Réservez votre coupe en ligne chez un barber
         ou un salon de coiffure.
+        Gérez vos services, revenus, dépenses
+        et réservations clients.
       </p>
     </noscript>
 
-    <!-- Protection Google Translate -->
+    <!-- PROTECTION GOOGLE TRANSLATE -->
     <script>
       (function () {
         document.documentElement.classList.add("notranslate");
@@ -341,7 +320,7 @@
       })();
     </script>
 
-    <!-- Chargement de LE COUPE -->
+    <!-- CHARGEMENT DE LE COUPE -->
     <script
       type="module"
       src="/src/main.tsx"
