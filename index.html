@@ -1,117 +1,232 @@
+
 <!doctype html>
 <html lang="fr" translate="no" class="notranslate">
   <head>
     <meta charset="UTF-8" />
 
-    <!-- ✅ Vérification Google Search Console (méthode balise meta) -->
-    <meta name="google-site-verification" content="ROmFiYwR6_GVXdCvSV67liZHNmqhFsQvOUCs-Hv0NyE" />
+    <!-- Vérification Google Search Console -->
+    <meta
+      name="google-site-verification"
+      content="ROmFiYwR6_GVXdCvSV67liZHNmqhFsQvOUCs-Hv0NyE"
+    />
+    <meta
+      name="google-site-verification"
+      content="google4451a6912b60d88e"
+    />
 
-    <!-- ✅ Vérification Google Search Console (méthode fichier HTML) -->
-    <meta name="google-site-verification" content="google4451a6912b60d88e" />
-
-    <!-- 🖼️ Favicon & icônes (Optimisé pour Google) -->
-    <!-- L'icône principale pour les navigateurs modernes et Google -->
-    <link rel="icon" type="image/png" sizes="192x192" href="/logo.png" />
-    <!-- Icône pour les anciens navigateurs -->
+    <!-- Icônes -->
+    <link
+      rel="icon"
+      type="image/png"
+      sizes="192x192"
+      href="/logo.png"
+    />
     <link rel="icon" type="image/x-icon" href="/favicon.ico" />
-    <!-- Icône pour les appareils Apple (iPhone, iPad) -->
-    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
-    <!-- Icône alternative demandée par Google -->
+    <link
+      rel="apple-touch-icon"
+      sizes="180x180"
+      href="/apple-touch-icon.png"
+    />
     <link rel="shortcut icon" href="/logo.png" type="image/png" />
 
+    <!-- PWA -->
+    <link rel="manifest" href="/manifest.webmanifest" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#10b981" />
+    <meta name="theme-color" content="#050505" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+    <meta name="apple-mobile-web-app-title" content="LE COUPE" />
 
-    <!-- 🔎 SEO -->
-    <title>LE COUPE – Réservation et gestion de salon de coiffure </title>
-    <meta name="description" content="LE COUPE : réservez votre coupe chez un barber ou un salon de coiffure , et gérez vos services, revenus et réservations en ligne." />
+    <!-- SEO -->
+    <title>LE COUPE – Réservation et gestion de salon de coiffure</title>
+    <meta
+      name="description"
+      content="LE COUPE : réservez votre coupe chez un barber ou un salon de coiffure, et gérez vos services, revenus et réservations en ligne."
+    />
     <meta name="robots" content="index, follow" />
     <link rel="canonical" href="https://lecoupe.store/" />
 
-    <!-- 📣 Aperçu lors du partage (WhatsApp, Facebook, etc.) -->
+    <!-- Partage WhatsApp, Facebook -->
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="LE COUPE" />
     <meta property="og:locale" content="fr_FR" />
-    <meta property="og:title" content="LE COUPE – Salon de coiffure et barber " />
-    <meta property="og:description" content="Réservez votre coupe en ligne ." />
+    <meta
+      property="og:title"
+      content="LE COUPE – Salon de coiffure et barber"
+    />
+    <meta
+      property="og:description"
+      content="Réservez votre coupe en ligne."
+    />
     <meta property="og:url" content="https://lecoupe.store/" />
     <meta property="og:image" content="https://lecoupe.store/logo.png" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:image" content="https://lecoupe.store/logo.png" />
 
-    <!-- 🧭 Données structurées : nom du site dans Google -->
+    <!-- Données structurées Google -->
     <script type="application/ld+json">
-    {
-      "@context": "https://schema.org",
-      "@type": "WebSite",
-      "name": "LE COUPE",
-      "alternateName": ["LE COUPE", "lecoupe.store"],
-      "url": "https://lecoupe.store/",
-      "logo": "https://lecoupe.store/logo.png"
-    }
+      {
+        "@context": "https://schema.org",
+        "@type": "WebSite",
+        "name": "LE COUPE",
+        "alternateName": ["LE COUPE", "lecoupe.store"],
+        "url": "https://lecoupe.store/",
+        "logo": "https://lecoupe.store/logo.png"
+      }
     </script>
 
-    <!-- 🛡️ Bloque Google Translate (n'empêche pas l'indexation) -->
+    <!-- Bloquer Google Translate -->
     <meta name="google" content="notranslate" />
     <meta http-equiv="Content-Language" content="fr" />
+
+    <!-- Écran de démarrage LE COUPE -->
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        margin: 0;
+        min-height: 100%;
+        background: #050505;
+      }
+
+      #app-splash {
+        position: fixed;
+        inset: 0;
+        z-index: 999999;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        background: #050505;
+        opacity: 1;
+        visibility: visible;
+        transition:
+          opacity 0.35s ease,
+          visibility 0.35s ease;
+      }
+
+      #app-splash.hide {
+        opacity: 0;
+        visibility: hidden;
+        pointer-events: none;
+      }
+
+      .splash-logo {
+        width: 116px;
+        height: 116px;
+        overflow: hidden;
+        position: relative;
+        border-radius: 27px;
+        background: #050505;
+      }
+
+      .splash-logo img {
+        position: absolute;
+        width: 440px;
+        max-width: none;
+        height: auto;
+        left: 0;
+        top: 50%;
+        transform: translate(-40px, -50%);
+        display: block;
+      }
+
+      .splash-title {
+        margin-top: 22px;
+        color: #ffffff;
+        font-family: Arial, Helvetica, sans-serif;
+        font-size: 25px;
+        font-weight: 700;
+        letter-spacing: 5px;
+        text-align: center;
+      }
+
+      @media (prefers-reduced-motion: reduce) {
+        #app-splash {
+          transition: none;
+        }
+      }
+    </style>
   </head>
+
   <body class="notranslate" translate="no">
+
+    <!-- Écran de démarrage -->
+    <div id="app-splash">
+      <div class="splash-logo">
+        <img
+          src="/assets/logo.png"
+          alt="Logo LE COUPE"
+          fetchpriority="high"
+        />
+      </div>
+
+      <div class="splash-title">LE COUPE</div>
+    </div>
+
+    <!-- Application React -->
     <div id="root"></div>
 
-    <!-- Texte lu par Google si le JavaScript n'est pas exécuté -->
+    <!-- Texte pour les moteurs de recherche sans JavaScript -->
     <noscript>
-      <h1>LE COUPE – Salon de coiffure et barber </h1>
-      <p>Réservez votre coupe en ligne chez un barber ou un salon de coiffure ,  Gérez vos services, revenus, dépenses et réservations clients.</p>
+      <h1>LE COUPE – Salon de coiffure et barber</h1>
+      <p>
+        Réservez votre coupe en ligne chez un barber ou un salon
+        de coiffure. Gérez vos services, revenus, dépenses et
+        réservations clients.
+      </p>
     </noscript>
 
-    <!-- 🛡️ Script défensif anti-Google-Translate -->
+    <!-- Protection Google Translate -->
     <script>
       (function () {
+        document.documentElement.classList.add("notranslate");
+
         function cleanTranslatedClass() {
-          if (!document.documentElement) return;
-          document.documentElement.classList.remove('translated-ltr', 'translated-rtl');
-          document.documentElement.classList.add('notranslate');
+          document.documentElement.classList.remove(
+            "translated-ltr",
+            "translated-rtl"
+          );
+          document.documentElement.classList.add("notranslate");
         }
-        cleanTranslatedClass();
 
         function removeGoogleNodes(root) {
           if (!root || !root.querySelectorAll) return;
+
           try {
             root
               .querySelectorAll(
-                '#goog-gt-vt, #goog-gt-tt, .goog-te-banner-frame, .goog-te-balloon-frame, .skiptranslate'
+                "#goog-gt-vt, #goog-gt-tt, .goog-te-banner-frame, .goog-te-balloon-frame, .skiptranslate"
               )
               .forEach(function (el) {
-                try { el.remove(); } catch (e) {}
+                el.remove();
               });
-            root.querySelectorAll('font.google-src-text').forEach(function (font) {
-              var parent = font.parentNode;
-              if (!parent) return;
-              try {
-                while (font.firstChild) parent.insertBefore(font.firstChild, font);
+
+            root.querySelectorAll("font.google-src-text").forEach(
+              function (font) {
+                var parent = font.parentNode;
+                if (!parent) return;
+
+                while (font.firstChild) {
+                  parent.insertBefore(font.firstChild, font);
+                }
+
                 parent.removeChild(font);
-              } catch (e) {}
-            });
+              }
+            );
           } catch (e) {}
         }
 
         var observer = new MutationObserver(function (mutations) {
           cleanTranslatedClass();
-          mutations.forEach(function (m) {
-            m.addedNodes.forEach(function (node) {
+
+          mutations.forEach(function (mutation) {
+            mutation.addedNodes.forEach(function (node) {
               if (node && node.nodeType === 1) {
-                var id = node.id || '';
-                var cls = (node.className || '').toString();
-                if (
-                  id === 'goog-gt-vt' ||
-                  id === 'goog-gt-tt' ||
-                  cls.indexOf('goog-te-banner-frame') !== -1 ||
-                  cls.indexOf('skiptranslate') !== -1
-                ) {
-                  try { node.remove(); } catch (e) {}
-                } else {
-                  removeGoogleNodes(node);
-                }
+                removeGoogleNodes(node);
               }
             });
           });
@@ -122,30 +237,38 @@
             setTimeout(startObserver, 50);
             return;
           }
-          observer.observe(document.body, { childList: true, subtree: true });
+
+          observer.observe(document.body, {
+            childList: true,
+            subtree: true
+          });
+
           removeGoogleNodes(document.body);
         }
-        startObserver();
 
-        var origAppendChild = Node.prototype.appendChild;
-        Node.prototype.appendChild = function (child) {
-          if (child && child.nodeType === 1) {
-            var id = child.id || '';
-            var cls = (child.className || '').toString();
-            if (
-              id.indexOf('goog-gt') === 0 ||
-              (id.indexOf('goog') === 0 && id.indexOf('translate') !== -1) ||
-              cls.indexOf('skiptranslate') !== -1 ||
-              cls.indexOf('goog-te') !== -1
-            ) {
-              return child;
-            }
-          }
-          return origAppendChild.call(this, child);
-        };
+        startObserver();
       })();
     </script>
 
+    <!-- Chargement de l'application -->
     <script type="module" src="/src/main.tsx"></script>
+
+    <!-- Masquer l'écran de démarrage -->
+    <script>
+      window.addEventListener("load", function () {
+        setTimeout(function () {
+          var splash = document.getElementById("app-splash");
+
+          if (splash) {
+            splash.classList.add("hide");
+
+            setTimeout(function () {
+              splash.remove();
+            }, 400);
+          }
+        }, 1400);
+      });
+    </script>
+
   </body>
 </html>
