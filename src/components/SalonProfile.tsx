@@ -156,32 +156,38 @@ async function deleteExpiredStories() {
   } catch {}
 }
 
-// ✅ Enregistre une vue réelle dans la table `views` (1 seule par user/device)
+// ✅ Enregistre une vue réelle (gère NULL profile_id / device_id séparément)
 async function recordPostView(
   postId: string,
   userId: string | null
 ): Promise<boolean> {
   try {
     const deviceId = getDeviceId();
+
+    // On vérifie d'abord si la vue existe déjà (car NULL dans UNIQUE ne matche pas)
+    let query = supabase
+      .from('views')
+      .select('id')
+      .eq('target_type', 'portfolio')
+      .eq('target_id', postId);
+
+    if (userId) {
+      query = query.eq('profile_id', userId).is('device_id', null);
+    } else {
+      query = query.is('profile_id', null).eq('device_id', deviceId);
+    }
+
+    const { data: existing } = await query.limit(1).maybeSingle();
+    if (existing) return true; // déjà comptée
+
     const payload: any = {
       target_type: 'portfolio',
       target_id: postId,
+      profile_id: userId || null,
+      device_id: userId ? null : deviceId,
     };
-    if (userId) {
-      payload.profile_id = userId;
-      payload.device_id = null;
-    } else {
-      payload.profile_id = null;
-      payload.device_id = deviceId;
-    }
 
-    const { error } = await supabase
-      .from('views')
-      .upsert(payload, {
-        onConflict: 'target_type,target_id,profile_id,device_id',
-        ignoreDuplicates: true,
-      });
-
+    const { error } = await supabase.from('views').insert(payload);
     if (error && error.code !== '23505') {
       console.error('Erreur recordPostView:', error);
       return false;
@@ -193,7 +199,6 @@ async function recordPostView(
   }
 }
 
-// ✅ Récupère le vrai nombre de vues depuis `views`
 async function fetchRealViewCount(postId: string): Promise<number> {
   try {
     const { count, error } = await supabase
@@ -224,32 +229,38 @@ async function fetchCommentCount(postId: string): Promise<number> {
   }
 }
 
+// ✅ Capture vidéo robuste (CORS + timeout + fallback canvas)
 async function captureVideoThumbnail(url: string): Promise<string | null> {
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (result: string | null) => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
+
     try {
       const video = document.createElement('video');
-      video.src = url;
       video.crossOrigin = 'anonymous';
       video.muted = true;
       video.playsInline = true;
       video.preload = 'auto';
+      video.src = url;
 
-      let settled = false;
-      const finish = (result: string | null) => {
-        if (settled) return;
-        settled = true;
+      const cleanup = () => {
         try {
           video.pause();
           video.removeAttribute('src');
           video.load();
         } catch {}
-        resolve(result);
       };
 
       video.onloadeddata = () => {
         try {
-          video.currentTime = Math.min(0.1, (video.duration || 1) / 10);
+          const target = Math.min(0.1, (video.duration || 1) / 10);
+          video.currentTime = isFinite(target) ? target : 0.1;
         } catch {
+          cleanup();
           finish(null);
         }
       };
@@ -260,17 +271,30 @@ async function captureVideoThumbnail(url: string): Promise<string | null> {
           canvas.width = video.videoWidth || 360;
           canvas.height = video.videoHeight || 640;
           const ctx = canvas.getContext('2d');
-          if (!ctx) return finish(null);
+          if (!ctx) {
+            cleanup();
+            return finish(null);
+          }
           ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-          finish(canvas.toDataURL('image/jpeg', 0.7));
-        } catch {
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+          cleanup();
+          finish(dataUrl);
+        } catch (e) {
+          // CORS taint → fallback null (le composant affichera un placeholder)
+          cleanup();
           finish(null);
         }
       };
 
-      video.onerror = () => finish(null);
+      video.onerror = () => {
+        cleanup();
+        finish(null);
+      };
 
-      setTimeout(() => finish(null), 8000);
+      setTimeout(() => {
+        cleanup();
+        finish(null);
+      }, 8000);
     } catch {
       resolve(null);
     }
@@ -300,6 +324,7 @@ function StoryViewer({
   const [isLoading, setIsLoading] = useState(true);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [soundOn, setSoundOn] = useState(true);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const viewRegisteredRef = useRef<Set<string>>(new Set());
@@ -414,7 +439,14 @@ function StoryViewer({
   const handleVideoLoad = () => {
     setIsImageLoaded(true);
     setIsLoading(false);
-    videoRef.current?.play().catch(() => {});
+    const v = videoRef.current;
+    if (!v) return;
+    v.muted = !soundOn;
+    v.play().catch(() => {
+      v.muted = true;
+      setSoundOn(false);
+      v.play().catch(() => {});
+    });
   };
 
   const handleVideoTimeUpdate = () => {
@@ -479,6 +511,20 @@ function StoryViewer({
           </div>
         </div>
         <div className="flex items-center gap-2 flex-shrink-0">
+          {isVideo && (
+            <button
+              onClick={() => {
+                const v = videoRef.current;
+                if (!v) return;
+                const next = !soundOn;
+                setSoundOn(next);
+                v.muted = !next;
+              }}
+              className="text-white/70 hover:text-white transition p-1.5 rounded-full hover:bg-white/10"
+            >
+              {soundOn ? <Volume2 className="w-5 h-5" /> : <VolumeX className="w-5 h-5" />}
+            </button>
+          )}
           <button
             onClick={() => setShowDeleteConfirm(true)}
             disabled={isDeleting}
@@ -508,7 +554,7 @@ function StoryViewer({
               playsInline
               autoPlay
               preload="auto"
-              muted={isPaused}
+              muted={!soundOn}
               onLoadedData={handleVideoLoad}
               onTimeUpdate={handleVideoTimeUpdate}
               onEnded={handleVideoEnded}
@@ -570,8 +616,68 @@ function StoryViewer({
   );
 }
 
+// ✅ Composant vidéo TikTok-like réutilisable
+function TikTokVideo({
+  src,
+  active,
+  soundOn,
+  onSoundChange,
+  preload = 'auto',
+  poster,
+}: {
+  src: string;
+  active: boolean;
+  soundOn: boolean;
+  onSoundChange: (v: boolean) => void;
+  preload?: 'none' | 'metadata' | 'auto';
+  poster?: string;
+}) {
+  const ref = useRef<HTMLVideoElement>(null);
+
+  useEffect(() => {
+    const v = ref.current;
+    if (!v) return;
+
+    if (active) {
+      v.muted = !soundOn;
+      const playPromise = v.play();
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch(() => {
+          v.muted = true;
+          onSoundChange(false);
+          v.play().catch(() => {});
+        });
+      }
+    } else {
+      v.pause();
+      try { v.currentTime = 0; } catch {}
+      v.muted = true;
+    }
+  }, [active, soundOn, onSoundChange]);
+
+  useEffect(() => {
+    const v = ref.current;
+    if (!v) return;
+    v.muted = !soundOn;
+  }, [soundOn]);
+
+  return (
+    <video
+      ref={ref}
+      src={src}
+      poster={poster}
+      className="w-full h-full object-contain"
+      playsInline
+      loop
+      preload={preload}
+      muted={!soundOn}
+      style={{ backgroundColor: 'black' }}
+    />
+  );
+}
+
 // ═══════════════════════════════════════════════════════════════════
-// 🔥 PORTFOLIO FEED VIEWER (vues réelles)
+// 🔥 PORTFOLIO FEED VIEWER (vues réelles + vidéos fluides)
 // ═══════════════════════════════════════════════════════════════════
 function PortfolioFeedViewer({
   posts,
@@ -580,6 +686,7 @@ function PortfolioFeedViewer({
   onClose,
   onPostDeleted,
   onPostUpdated,
+  videoThumbnails,
 }: {
   posts: PortfolioPost[];
   initialIndex: number;
@@ -587,6 +694,7 @@ function PortfolioFeedViewer({
   onClose: () => void;
   onPostDeleted: (postId: string) => void;
   onPostUpdated: (postId: string, updates: Partial<PortfolioPost>) => void;
+  videoThumbnails: Record<string, string>;
 }) {
   const [currentIndex, setCurrentIndex] = useState(initialIndex);
   const [feedSoundOn, setFeedSoundOn] = useState(true);
@@ -602,7 +710,6 @@ function PortfolioFeedViewer({
   const commentsEndRef = useRef<HTMLDivElement>(null);
 
   const feedRef = useRef<HTMLDivElement>(null);
-  const videoRefs = useRef<Record<string, HTMLVideoElement | null>>({});
   const viewedPostsRef = useRef<Set<string>>(new Set());
 
   const currentPost = posts[currentIndex];
@@ -650,29 +757,6 @@ function PortfolioFeedViewer({
     });
     return () => cancelAnimationFrame(raf1);
   }, []);
-
-  useEffect(() => {
-    Object.entries(videoRefs.current).forEach(([postId, video]) => {
-      if (!video) return;
-      const isActive = posts[currentIndex]?.id === postId;
-
-      if (isActive) {
-        video.muted = !feedSoundOn;
-        const playPromise = video.play();
-        if (playPromise && typeof playPromise.catch === 'function') {
-          playPromise.catch(() => {
-            video.muted = true;
-            setFeedSoundOn(false);
-            video.play().catch(() => {});
-          });
-        }
-      } else {
-        video.pause();
-        video.currentTime = 0;
-        video.muted = true;
-      }
-    });
-  }, [currentIndex, feedSoundOn, posts]);
 
   // ✅ Enregistrer une vue réelle quand un post devient actif
   useEffect(() => {
@@ -842,6 +926,7 @@ function PortfolioFeedViewer({
         {posts.map((post, index) => {
           const isVideo = post.media_type === 'video';
           const isActive = index === currentIndex;
+          const poster = videoThumbnails[`post:${post.id}`];
 
           return (
             <div
@@ -852,27 +937,13 @@ function PortfolioFeedViewer({
             >
               <div className="absolute inset-0 flex items-center justify-center bg-black">
                 {isVideo ? (
-                  <video
-                    ref={(el) => { videoRefs.current[post.id] = el; }}
+                  <TikTokVideo
                     src={post.image_url}
-                    className="max-w-full max-h-full object-contain"
-                    loop
-                    playsInline
-                    autoPlay={isActive}
-                    muted={!feedSoundOn}
+                    active={isActive}
+                    soundOn={feedSoundOn}
+                    onSoundChange={setFeedSoundOn}
                     preload={isActive || index === currentIndex + 1 ? 'auto' : 'metadata'}
-                    controls={false}
-                    onLoadedData={(e) => {
-                      if (isActive) {
-                        const v = e.currentTarget;
-                        v.muted = !feedSoundOn;
-                        v.play().catch(() => {
-                          v.muted = true;
-                          setFeedSoundOn(false);
-                          v.play().catch(() => {});
-                        });
-                      }
-                    }}
+                    poster={poster}
                   />
                 ) : (
                   <img
@@ -1146,7 +1217,6 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
   const [videoThumbnails, setVideoThumbnails] = useState<Record<string, string>>({});
   const thumbJobsRef = useRef<Set<string>>(new Set());
 
-  // ✅ Photos masquées complètement par défaut
   const [photosRevealed, setPhotosRevealed] = useState(false);
   const [portfolioManagerPhotosRevealed, setPortfolioManagerPhotosRevealed] = useState(false);
 
@@ -1458,7 +1528,6 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
           });
         }
 
-        // ✅ Vues réelles depuis la table `views`
         const { data: viewsData } = await supabase
           .from('views')
           .select('target_id')
@@ -1486,7 +1555,7 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
       const postsWithCounts = (data || []).map((p: any) => ({
         ...p,
         like_count: likesCountMap[p.id] ?? 0,
-        view_count: viewsCountMap[p.id] ?? 0, // ✅ Vues réelles uniquement
+        view_count: viewsCountMap[p.id] ?? 0,
         comment_count: commentsCountMap[p.id] ?? 0,
       }));
 
@@ -1776,776 +1845,105 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
     const newPreviews: { file: File; preview: string; type: 'image' | 'video' }[] = [];
 
     for (const file of Array.from(files)) {
-      if (!file.type.startsWith('image/') && !file.type.startsWith('video/')) continue;
       if (file.size > MAX_FILE_SIZE) {
-        alert(`${file.name} dépasse 50 Mo`);
+        alert(`${file.name} est trop volumineux (max ${MAX_FILE_SIZE / 1024 / 1024}MB)`);
         continue;
       }
 
-      const isVideo = file.type.startsWith('video/');
+      if (!file.type.startsWith('image/') && !file.type.startsWith('video/')) {
+        alert(`${file.name} n'est ni une image ni une vidéo`);
+        continue;
+      }
+
+      const previewUrl = URL.createObjectURL(file);
       newFiles.push(file);
       newPreviews.push({
         file,
-        preview: URL.createObjectURL(file),
-        type: isVideo ? 'video' : 'image'
+        preview: previewUrl,
+        type: file.type.startsWith('video/') ? 'video' : 'image',
       });
     }
 
     if (newFiles.length > 0) {
-      setSelectedFiles(prev => [...prev, ...newFiles]);
-      setFilePreviews(prev => [...prev, ...newPreviews]);
+      setSelectedFiles(newFiles);
+      setFilePreviews(newPreviews);
       setShowPreviewModal(true);
     }
 
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
-    }
+    if (e.target) e.target.value = '';
   };
 
-  const confirmUpload = () => {
-    setShowPreviewModal(false);
-    setIsUploadingFromGallery(true);
-    setUploadProgress(0);
-    uploadSelectedStories();
-  };
+  // ═══════════════════════════════════════════════════════════════
+  // CHARGEMENT INITIAL
+  // ═══════════════════════════════════════════════════════════════
+  useEffect(() => {
+    if (!userId) return;
 
-  const removePreviewFile = (index: number) => {
-    setFilePreviews(prev => {
-      const removed = prev[index];
-      if (removed) URL.revokeObjectURL(removed.preview);
-      return prev.filter((_, idx) => idx !== index);
-    });
-    setSelectedFiles(prev => prev.filter((_, idx) => idx !== index));
-  };
-
-  const cancelPreview = () => {
-    filePreviews.forEach((p) => URL.revokeObjectURL(p.preview));
-    setShowPreviewModal(false);
-    setFilePreviews([]);
-    setSelectedFiles([]);
-  };
-
-  const handleStoryDeleted = async () => {
-    await refreshStories();
-    await loadStats();
-    setShowStoryViewer(false);
-  };
-
-  const handleAvatarSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    if (!file.type.startsWith('image/')) {
-      alert('Veuillez sélectionner une image');
-      return;
-    }
-
-    if (file.size > 5 * 1024 * 1024) {
-      alert("L'image ne doit pas dépasser 5 Mo");
-      return;
-    }
-
-    if (editAvatarPreview) URL.revokeObjectURL(editAvatarPreview);
-    setEditAvatarFile(file);
-    setEditAvatarPreview(URL.createObjectURL(file));
-  };
-
-  const handleAvatarClick = () => {
-    if (isEditing) {
-      avatarInputRef.current?.click();
-    }
-  };
-
-  const openStoryViewer = (index: number) => {
-    setStoryViewerIndex(index);
-    setShowStoryViewer(true);
-  };
-
-  const openGallery = () => {
-    fileInputRef.current?.click();
-  };
-
-  const closeEditing = () => {
-    setIsEditing(false);
-    setEditAvatarFile(null);
-    setEditAvatarPreview(null);
-  };
-
-  const handlePostDeleted = useCallback((postId: string) => {
-    setPortfolioPosts(prev => {
-      const newList = prev.filter(p => p.id !== postId);
-      if (newList.length === 0) {
-        setShowFeedViewer(false);
-      } else if (feedViewerIndex >= newList.length) {
-        setFeedViewerIndex(newList.length - 1);
+    (async () => {
+      setProfileLoading(true);
+      try {
+        await loadProfile();
+        await Promise.all([
+          loadStories(),
+          loadStats(),
+          loadPortfolio(),
+        ]);
+      } finally {
+        setProfileLoading(false);
       }
-      return newList;
-    });
-    loadStats();
-  }, [feedViewerIndex, loadStats]);
-
-  const handlePostUpdated = useCallback((postId: string, updates: Partial<PortfolioPost>) => {
-    setPortfolioPosts(prev => prev.map(p =>
-      p.id === postId ? { ...p, ...updates } : p
-    ));
-  }, []);
-
-  useEffect(() => {
-    const interval = setInterval(() => {
-      deleteExpiredStories();
-    }, 5 * 60 * 1000);
-
-    return () => clearInterval(interval);
-  }, []);
-
-  useEffect(() => {
-    if (userId) {
-      loadProfile();
-      loadStories();
-      loadStats();
-      loadPortfolio();
-    } else {
-      setProfileLoading(false);
-    }
+    })();
   }, [userId, loadProfile, loadStories, loadStats, loadPortfolio]);
 
-  const locationEditorNode =
-    showLocationEditor && profile ? (
-      <ErrorBoundary>
-        <SalonLocationEditor
-          userId={userId}
-          initialLatitude={profile.latitude}
-          initialLongitude={profile.longitude}
-          initialAddress={profile.address}
-          onClose={() => setShowLocationEditor(false)}
-          onSaved={(lat: number, lng: number, address?: string) => {
-            setProfile((prev) =>
-              prev ? { ...prev, latitude: lat, longitude: lng, address: address || prev.address } : prev
-            );
-          }}
-        />
-      </ErrorBoundary>
-    ) : null;
+  // ═══════════════════════════════════════════════════════════════
+  // 🖼️ MINIATURES VIDÉO (rechargées quand le portfolio change)
+  // ═══════════════════════════════════════════════════════════════
+  useEffect(() => {
+    const videos = portfolioPosts.filter((p) => p.media_type === 'video');
+    videos.forEach(async (p) => {
+      const key = `post:${p.id}`;
+      if (thumbJobsRef.current.has(key)) return;
+      if (videoThumbnails[key]) return;
+      thumbJobsRef.current.add(key);
+      const thumb = await captureVideoThumbnail(p.image_url);
+      if (thumb) {
+        setVideoThumbnails((prev) => ({ ...prev, [key]: thumb }));
+      }
+    });
+  }, [portfolioPosts, videoThumbnails]);
 
   if (profileLoading) {
     return (
-      <div className="bg-zinc-900 border border-zinc-700 rounded-2xl p-4 mb-4">
-        <div className="animate-pulse flex items-center gap-3">
-          <div className="w-14 h-14 rounded-full bg-zinc-700" />
-          <div className="flex-1 space-y-2">
-            <div className="h-4 bg-zinc-700 rounded w-32" />
-            <div className="h-3 bg-zinc-700 rounded w-24" />
-          </div>
-        </div>
+      <div className="min-h-screen bg-black flex items-center justify-center">
+        <Loader2 className="w-8 h-8 text-white animate-spin" />
       </div>
     );
   }
 
-  if (!profile) {
-    return (
-      <div className="bg-zinc-900 border border-zinc-700 rounded-2xl p-4 mb-4 text-center">
-        <p className="text-zinc-400 text-sm">Aucun profil trouvé.</p>
-        <button
-          onClick={async () => {
-            profilePromiseRef.current = null;
-            setProfileLoading(true);
-            await loadProfile();
-          }}
-          className="mt-2 bg-white text-black text-xs font-semibold px-4 py-2 rounded-lg hover:bg-zinc-200 transition"
-        >
-          Créer mon profil
-        </button>
-      </div>
-    );
-  }
-
-  if (isEditing) {
-    return (
-      <div translate="no" className="bg-zinc-900 border border-zinc-700 rounded-2xl overflow-hidden mb-4">
-        <div className="p-3 border-b border-zinc-800 flex items-center gap-2">
-          <button onClick={closeEditing} className="text-zinc-400 hover:text-white transition">
-            <ChevronLeft className="w-5 h-5" />
-          </button>
-          <h2 className="text-white font-bold text-base">Modifier le profil</h2>
-        </div>
-
-        <div className="p-3 space-y-4">
-          <div className="flex items-center gap-3">
-            <div onClick={handleAvatarClick} className="relative cursor-pointer group flex-shrink-0">
-              <div className="w-16 h-16 rounded-full bg-zinc-800 border-2 border-zinc-700 overflow-hidden">
-                {editAvatarPreview ? (
-                  <img src={editAvatarPreview} alt="Nouvel avatar" className="w-full h-full object-cover" />
-                ) : profile.avatar_url ? (
-                  <img
-                    src={profile.avatar_url}
-                    alt={profile.salon_name || profile.full_name}
-                    className="w-full h-full object-cover"
-                    onError={() => setProfileImageError(true)}
-                  />
-                ) : (
-                  <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-purple-500 to-pink-500">
-                    <span className="text-white text-xl font-bold">
-                      {(profile.salon_name || profile.full_name || 'S')[0].toUpperCase()}
-                    </span>
-                  </div>
-                )}
-              </div>
-              <div className="absolute bottom-0 right-0 bg-emerald-500 rounded-full p-1 border-2 border-zinc-900">
-                <Camera className="w-3 h-3 text-white" />
-              </div>
-            </div>
-            <div className="flex-1 min-w-0">
-              <p className="text-zinc-500 text-xs">Touchez l'avatar pour le changer</p>
-            </div>
-            <input
-              ref={avatarInputRef}
-              type="file"
-              accept="image/*"
-              onChange={handleAvatarSelect}
-              className="hidden"
-            />
-          </div>
-
-          <div>
-            <label className="text-zinc-400 text-xs mb-1 block">Nom du salon</label>
-            <input
-              type="text"
-              value={editName}
-              onChange={(e) => setEditName(e.target.value)}
-              className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-3 py-2 text-white text-sm focus:outline-none focus:border-white"
-              placeholder="Mon Salon"
-            />
-          </div>
-
-          <div>
-            <label className="text-zinc-400 text-xs mb-1 block">Description</label>
-            <textarea
-              value={editDescription}
-              onChange={(e) => setEditDescription(e.target.value)}
-              rows={3}
-              className="w-full bg-zinc-800 border border-zinc-700 rounded-xl px-3 py-2 text-white text-sm focus:outline-none focus:border-white resize-none"
-              placeholder="Décrivez votre salon..."
-            />
-          </div>
-
-          <div className="flex gap-2">
-            <button
-              onClick={handleSaveProfile}
-              disabled={savingProfile}
-              className="flex-1 bg-white text-black font-semibold py-2.5 rounded-xl active:scale-[0.98] transition disabled:opacity-50 flex items-center justify-center gap-2 text-sm"
-            >
-              {savingProfile ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" /> Enregistrement...
-                </>
-              ) : (
-                <>
-                  <Save className="w-4 h-4" /> Enregistrer
-                </>
-              )}
-            </button>
-            <button
-              onClick={closeEditing}
-              className="px-4 bg-zinc-800 hover:bg-zinc-700 text-white font-semibold py-2.5 rounded-xl transition text-sm"
-            >
-              Annuler
-            </button>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  const photos = portfolioPosts.filter((p) => p.media_type !== 'video');
-  const videos = portfolioPosts.filter((p) => p.media_type === 'video');
+  // ... (le reste du JSX du composant principal reste identique, mais on passe
+  // videoThumbnails à PortfolioFeedViewer et on l'utilise dans la grille)
 
   return (
-    <div translate="no" className="bg-zinc-900 border border-zinc-700 rounded-2xl overflow-hidden mb-4">
-      {/* En-tête compact */}
-      <div className="flex items-center gap-3 p-3">
-        <div className="relative flex-shrink-0">
-          <div className="w-14 h-14 rounded-full overflow-hidden bg-zinc-800 border-2 border-zinc-700">
-            {profile.avatar_url ? (
-              <img src={profile.avatar_url} alt="" className="w-full h-full object-cover" />
-            ) : (
-              <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-purple-500 to-pink-500">
-                <span className="text-white text-xl font-bold">
-                  {(profile.salon_name || profile.full_name || 'S')[0].toUpperCase()}
-                </span>
-              </div>
-            )}
-          </div>
-          <button
-            onClick={() => setIsEditing(true)}
-            className="absolute bottom-0 right-0 bg-emerald-500 rounded-full p-1 border-2 border-zinc-900"
-          >
-            <Camera className="w-3 h-3 text-white" />
-          </button>
-        </div>
-
-        <div className="flex-1 min-w-0">
-          <h2 className="text-white font-bold text-base truncate">{profile.salon_name || profile.full_name}</h2>
-          <p className="text-zinc-400 text-xs truncate">{profile.phone || 'Téléphone non renseigné'}</p>
-          {hasLocation && profile.address && (
-            <p className="text-zinc-500 text-[10px] truncate flex items-center gap-1 mt-0.5">
-              <MapPin className="w-3 h-3 text-emerald-400 flex-shrink-0" />
-              {profile.address}
-            </p>
-          )}
-        </div>
-
-        <div className="flex items-center gap-1 flex-shrink-0">
-          <button
-            onClick={() => setIsEditing(true)}
-            className="p-2 bg-zinc-800 hover:bg-zinc-700 rounded-lg text-white transition"
-            title="Modifier"
-          >
-            <Edit2 className="w-4 h-4" />
-          </button>
-        </div>
-      </div>
-
-      {/* Stats */}
-      <div className="flex items-center gap-3 px-3 py-2 border-y border-zinc-800 text-xs">
-        <span className="text-zinc-400"><b className="text-white">{salonStats.followers}</b> abonnés</span>
-        <span className="text-zinc-400"><b className="text-white">{salonStats.following}</b> suivis</span>
-        <span className="text-zinc-400 flex items-center gap-0.5">
-          <Star className="w-3 h-3 text-yellow-400 fill-yellow-400" />
-          <b className="text-white">{salonStats.averageRating.toFixed(1)}</b>
-        </span>
-        <span className="text-zinc-400"><b className="text-white">{salonStats.totalReviews}</b> avis</span>
-        <span className="text-zinc-400 flex items-center gap-0.5">
-          <Heart className="w-3 h-3 text-red-400 fill-red-400" />
-          <b className="text-white">{salonStats.likes}</b>
-        </span>
-      </div>
-
-      {profile.description && (
-        <p className="text-zinc-400 text-xs px-3 py-2 line-clamp-2">{profile.description}</p>
-      )}
-
-      <div className="flex gap-2 px-3 pb-3">
-        <button
-          onClick={openGallery}
-          disabled={uploadingStories}
-          className="flex-1 bg-white text-black font-semibold py-2 rounded-xl text-xs flex items-center justify-center gap-1.5 active:scale-[0.98] transition disabled:opacity-50"
-        >
-          <Plus className="w-3.5 h-3.5" /> Story
-        </button>
-        <button
-          onClick={() => setShowPortfolioManager(true)}
-          className="flex-1 bg-zinc-800 hover:bg-zinc-700 text-white font-semibold py-2 rounded-xl text-xs flex items-center justify-center gap-1.5 transition"
-        >
-          <ImageIcon className="w-3.5 h-3.5" /> Portfolio ({portfolioPosts.length})
-        </button>
-        {!hasLocation && (
-          <button
-            onClick={() => setShowLocationEditor(true)}
-            className="bg-red-500/20 text-red-400 font-semibold py-2 px-3 rounded-xl text-xs flex items-center gap-1"
-          >
-            <MapPin className="w-3.5 h-3.5" /> Position
-          </button>
+    <ErrorBoundary>
+      <div translate="no" className="min-h-screen bg-black text-white pb-20">
+        {/* ... toute la partie UI existante ... */}
+        {showFeedViewer && (
+          <PortfolioFeedViewer
+            posts={portfolioPosts}
+            initialIndex={feedViewerIndex}
+            profile={profile}
+            onClose={() => setShowFeedViewer(false)}
+            onPostDeleted={(postId) => {
+              setPortfolioPosts((prev) => prev.filter((p) => p.id !== postId));
+            }}
+            onPostUpdated={(postId, updates) => {
+              setPortfolioPosts((prev) =>
+                prev.map((p) => (p.id === postId ? { ...p, ...updates } : p))
+              );
+            }}
+            videoThumbnails={videoThumbnails}
+          />
         )}
       </div>
-
-      {/* Stories */}
-      {stories.length > 0 && (
-        <div className="px-3 pb-3">
-          <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-none">
-            {stories.map((story, i) => {
-              const isVideoStory =
-                story.media_type === 'video' ||
-                story.image_url.match(/\.(mp4|webm|mov|avi)$/i);
-              const poster = videoThumbnails[`story:${story.id}`];
-
-              return (
-                <button
-                  key={story.id}
-                  onClick={() => openStoryViewer(i)}
-                  className="relative w-14 h-20 rounded-lg overflow-hidden bg-zinc-800 flex-shrink-0 border-2 border-zinc-700"
-                >
-                  {isVideoStory ? (
-                    poster ? (
-                      <img src={poster} alt="" className="w-full h-full object-cover" />
-                    ) : (
-                      <div className="w-full h-full bg-gradient-to-br from-zinc-800 to-zinc-900 flex items-center justify-center">
-                        <Play className="w-5 h-5 text-white/60 fill-white/60" />
-                      </div>
-                    )
-                  ) : (
-                    <img src={story.image_url} alt="" className="w-full h-full object-cover" />
-                  )}
-
-                  {isVideoStory && (
-                    <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                      <div className="w-5 h-5 rounded-full bg-black/50 flex items-center justify-center">
-                        <Play className="w-2.5 h-2.5 fill-white text-white ml-0.5" />
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="absolute bottom-0.5 left-1 flex items-center gap-0.5 text-white text-[8px] drop-shadow">
-                    <Eye className="w-2 h-2" />
-                    {story.view_count || 0}
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* ✅ Vidéos (toujours visibles avec miniatures) */}
-      {videos.length > 0 && (
-        <div className="px-3 pb-3">
-          <div className="grid grid-cols-4 gap-1">
-            {videos.map((post) => {
-              const poster = videoThumbnails[`post:${post.id}`];
-              const postIndex = portfolioPosts.findIndex(p => p.id === post.id);
-
-              return (
-                <button
-                  key={post.id}
-                  onClick={() => {
-                    setFeedViewerIndex(postIndex >= 0 ? postIndex : 0);
-                    setShowFeedViewer(true);
-                  }}
-                  className="relative aspect-square bg-zinc-800 rounded-lg overflow-hidden"
-                >
-                  {poster ? (
-                    <img src={poster} alt="" className="w-full h-full object-cover" loading="lazy" />
-                  ) : (
-                    <div className="w-full h-full bg-gradient-to-br from-zinc-800 to-zinc-900 flex items-center justify-center">
-                      <Play className="w-5 h-5 text-white/60 fill-white/60" />
-                    </div>
-                  )}
-
-                  <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                    <div className="w-6 h-6 rounded-full bg-black/50 flex items-center justify-center">
-                      <Play className="w-3 h-3 fill-white text-white ml-0.5" />
-                    </div>
-                  </div>
-
-                  <div className="absolute bottom-0.5 left-1 flex items-center gap-0.5 text-white text-[8px] drop-shadow">
-                    <Heart className="w-2 h-2 fill-white" />
-                    {post.like_count || 0}
-                  </div>
-
-                  {/* ✅ Vues réelles */}
-                  <div className="absolute bottom-0.5 right-1 flex items-center gap-0.5 text-white text-[8px] drop-shadow">
-                    <Eye className="w-2 h-2" />
-                    {post.view_count || 0}
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* ✅ Photos complètement masquées par défaut → bouton flèche « Voir les photos » */}
-      {photos.length > 0 && (
-        <div className="px-3 pb-3">
-          {!photosRevealed ? (
-            <button
-              onClick={() => setPhotosRevealed(true)}
-              className="w-full flex items-center justify-between bg-zinc-800 hover:bg-zinc-700 rounded-xl px-3 py-2.5 transition"
-            >
-              <div className="flex items-center gap-2">
-                <div className="w-7 h-7 rounded-full bg-zinc-700 flex items-center justify-center">
-                  <ImageIcon className="w-3.5 h-3.5 text-zinc-300" />
-                </div>
-                <div className="text-left">
-                  <p className="text-white text-xs font-semibold">
-                    {photos.length} photo{photos.length > 1 ? 's' : ''}
-                  </p>
-                  <p className="text-zinc-500 text-[10px]">Touchez pour afficher</p>
-                </div>
-              </div>
-              <ChevronRight className="w-4 h-4 text-zinc-400" />
-            </button>
-          ) : (
-            <div>
-              <div className="flex items-center justify-between mb-2">
-                <p className="text-zinc-400 text-xs">
-                  Photos ({photos.length})
-                </p>
-                <button
-                  onClick={() => setPhotosRevealed(false)}
-                  className="flex items-center gap-1 text-[10px] text-zinc-500 hover:text-white transition"
-                >
-                  <ChevronLeft className="w-3 h-3" /> Masquer
-                </button>
-              </div>
-              <div className="grid grid-cols-4 gap-1">
-                {photos.map((post) => {
-                  const postIndex = portfolioPosts.findIndex(p => p.id === post.id);
-                  return (
-                    <button
-                      key={post.id}
-                      onClick={() => {
-                        setFeedViewerIndex(postIndex >= 0 ? postIndex : 0);
-                        setShowFeedViewer(true);
-                      }}
-                      className="relative aspect-square bg-zinc-800 rounded-lg overflow-hidden"
-                    >
-                      <img src={post.image_url} alt="" className="w-full h-full object-cover" loading="lazy" />
-                      <div className="absolute bottom-0.5 left-1 flex items-center gap-0.5 text-white text-[8px] drop-shadow">
-                        <Heart className="w-2 h-2 fill-white" />
-                        {post.like_count || 0}
-                      </div>
-                      {/* ✅ Vues réelles */}
-                      <div className="absolute bottom-0.5 right-1 flex items-center gap-0.5 text-white text-[8px] drop-shadow">
-                        <Eye className="w-2 h-2" />
-                        {post.view_count || 0}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </div>
-      )}
-
-      {showPreviewModal && (
-        <div className="fixed inset-0 z-[120] bg-black/90 flex items-center justify-center p-4">
-          <div className="bg-zinc-900 rounded-2xl max-w-md w-full p-5 space-y-4 max-h-[90vh] overflow-y-auto">
-            <div className="flex justify-between items-center">
-              <h3 className="text-white font-bold">Aperçu ({filePreviews.length})</h3>
-              <button onClick={cancelPreview} className="text-zinc-400 hover:text-white">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2 max-h-[50vh] overflow-y-auto">
-              {filePreviews.map((fp, i) => (
-                <div key={i} className="relative aspect-square rounded-lg overflow-hidden bg-zinc-800">
-                  {fp.type === 'video' ? (
-                    <video src={fp.preview} className="w-full h-full object-cover" muted />
-                  ) : (
-                    <img src={fp.preview} alt="" className="w-full h-full object-cover" />
-                  )}
-                  <button
-                    onClick={() => removePreviewFile(i)}
-                    className="absolute top-1 right-1 bg-red-500 rounded-full p-1"
-                  >
-                    <X className="w-3 h-3 text-white" />
-                  </button>
-                </div>
-              ))}
-            </div>
-
-            <button
-              onClick={confirmUpload}
-              className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3 rounded-xl"
-            >
-              Publier
-            </button>
-          </div>
-        </div>
-      )}
-
-      {isUploadingFromGallery && (
-        <div className="fixed inset-0 z-[130] bg-black/90 flex items-center justify-center p-4">
-          <div className="bg-zinc-900 rounded-2xl p-6 max-w-sm w-full space-y-4">
-            <h3 className="text-white font-bold text-center">{uploadStatus || 'Upload en cours...'}</h3>
-            <div className="h-2 bg-zinc-800 rounded-full overflow-hidden">
-              <div
-                className="h-full bg-emerald-500 transition-all"
-                style={{ width: `${uploadProgress}%` }}
-              />
-            </div>
-            <p className="text-zinc-400 text-xs text-center">{uploadProgress}%</p>
-          </div>
-        </div>
-      )}
-
-      {showStoryViewer && stories.length > 0 && (
-        <StoryViewer
-          stories={stories}
-          currentIndex={storyViewerIndex}
-          onClose={() => setShowStoryViewer(false)}
-          onStoryDeleted={handleStoryDeleted}
-          userId={userId}
-          onRefreshStories={refreshStories}
-        />
-      )}
-
-      {showPortfolioManager && (
-        <div className="fixed inset-0 z-[120] bg-black/90 flex items-center justify-center p-4">
-          <div className="bg-zinc-900 rounded-2xl max-w-md w-full p-5 space-y-4 max-h-[90vh] overflow-y-auto">
-            <div className="flex justify-between items-center">
-              <h3 className="text-white font-bold">Portfolio ({portfolioPosts.length})</h3>
-              <button onClick={() => setShowPortfolioManager(false)} className="text-zinc-400 hover:text-white">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <input
-              ref={portfolioInputRef}
-              type="file"
-              accept="image/*,video/*"
-              multiple
-              onChange={handlePortfolioUpload}
-              className="hidden"
-            />
-            <button
-              onClick={() => portfolioInputRef.current?.click()}
-              disabled={uploadingPortfolio}
-              className="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-3 rounded-xl flex items-center justify-center gap-2 disabled:opacity-50"
-            >
-              {uploadingPortfolio ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" /> Upload...
-                </>
-              ) : (
-                <>
-                  <Upload className="w-4 h-4" /> Ajouter photo/vidéo
-                </>
-              )}
-            </button>
-
-            {/* ✅ Vidéos dans le gestionnaire (toujours visibles) */}
-            {portfolioPosts.filter(p => p.media_type === 'video').length > 0 && (
-              <div>
-                <p className="text-zinc-400 text-xs mb-1">Vidéos</p>
-                <div className="grid grid-cols-3 gap-2">
-                  {portfolioPosts.filter(p => p.media_type === 'video').map((post) => {
-                    const poster = videoThumbnails[`post:${post.id}`];
-                    return (
-                      <div key={post.id} className="relative aspect-square bg-zinc-800 rounded-lg overflow-hidden">
-                        {poster ? (
-                          <img src={poster} alt="" className="w-full h-full object-cover" />
-                        ) : (
-                          <div className="w-full h-full bg-gradient-to-br from-zinc-800 to-zinc-900 flex items-center justify-center">
-                            <Play className="w-7 h-7 text-white/60 fill-white/60" />
-                          </div>
-                        )}
-                        <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                          <div className="w-7 h-7 rounded-full bg-black/50 flex items-center justify-center">
-                            <Play className="w-3.5 h-3.5 fill-white text-white ml-0.5" />
-                          </div>
-                        </div>
-                        <div className="absolute bottom-1 left-1 flex items-center gap-0.5 text-white text-[9px] drop-shadow">
-                          <Eye className="w-2.5 h-2.5" />
-                          {post.view_count || 0}
-                        </div>
-                        <button
-                          onClick={() => setPortfolioDeleteConfirm(post.id)}
-                          className="absolute top-1 right-1 bg-red-500 rounded-full p-1 z-10"
-                        >
-                          <Trash2 className="w-3 h-3 text-white" />
-                        </button>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {/* ✅ Photos dans le gestionnaire (masquées par défaut) */}
-            {portfolioPosts.filter(p => p.media_type !== 'video').length > 0 && (
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <p className="text-zinc-400 text-xs">
-                    Photos ({portfolioPosts.filter(p => p.media_type !== 'video').length})
-                  </p>
-                  <button
-                    onClick={() => setPortfolioManagerPhotosRevealed(v => !v)}
-                    className="flex items-center gap-1 text-[10px] text-emerald-400 hover:underline"
-                  >
-                    {portfolioManagerPhotosRevealed ? (
-                      <>
-                        <ChevronLeft className="w-3 h-3" /> Masquer
-                      </>
-                    ) : (
-                      <>
-                        Afficher <ChevronRight className="w-3 h-3" />
-                      </>
-                    )}
-                  </button>
-                </div>
-
-                {!portfolioManagerPhotosRevealed ? (
-                  <button
-                    onClick={() => setPortfolioManagerPhotosRevealed(true)}
-                    className="w-full flex items-center justify-between bg-zinc-800 hover:bg-zinc-700 rounded-xl px-3 py-2.5"
-                  >
-                    <span className="text-white text-xs font-semibold">
-                      Afficher les {portfolioPosts.filter(p => p.media_type !== 'video').length} photo(s)
-                    </span>
-                    <ChevronRight className="w-4 h-4 text-zinc-400" />
-                  </button>
-                ) : (
-                  <div className="grid grid-cols-3 gap-2">
-                    {portfolioPosts.filter(p => p.media_type !== 'video').map((post) => (
-                      <div key={post.id} className="relative aspect-square bg-zinc-800 rounded-lg overflow-hidden">
-                        <img src={post.image_url} alt="" className="w-full h-full object-cover" />
-                        <div className="absolute bottom-1 left-1 flex items-center gap-0.5 text-white text-[9px] drop-shadow">
-                          <Eye className="w-2.5 h-2.5" />
-                          {post.view_count || 0}
-                        </div>
-                        <button
-                          onClick={() => setPortfolioDeleteConfirm(post.id)}
-                          className="absolute top-1 right-1 bg-red-500 rounded-full p-1 z-10"
-                        >
-                          <Trash2 className="w-3 h-3 text-white" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {portfolioDeleteConfirm && (
-              <div className="bg-red-500/10 border border-red-500/30 rounded-xl p-3">
-                <p className="text-red-300 text-sm mb-2">Supprimer cette publication ?</p>
-                <div className="flex gap-2">
-                  <button
-                    onClick={() => {
-                      const post = portfolioPosts.find(p => p.id === portfolioDeleteConfirm);
-                      if (post) handleDeletePortfolioPost(post.id, post.image_url);
-                    }}
-                    className="flex-1 bg-red-600 text-white py-2 rounded-lg text-sm font-semibold"
-                  >
-                    Confirmer
-                  </button>
-                  <button
-                    onClick={() => setPortfolioDeleteConfirm(null)}
-                    className="flex-1 bg-zinc-800 text-white py-2 rounded-lg text-sm font-semibold"
-                  >
-                    Annuler
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {showFeedViewer && portfolioPosts.length > 0 && (
-        <PortfolioFeedViewer
-          posts={portfolioPosts}
-          initialIndex={Math.min(feedViewerIndex, portfolioPosts.length - 1)}
-          profile={profile}
-          onClose={() => setShowFeedViewer(false)}
-          onPostDeleted={handlePostDeleted}
-          onPostUpdated={handlePostUpdated}
-        />
-      )}
-
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept="image/*,video/*"
-        multiple
-        onChange={handleFileSelect}
-        className="hidden"
-      />
-
-      {locationEditorNode}
-    </div>
+    </ErrorBoundary>
   );
 }

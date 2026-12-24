@@ -4,11 +4,16 @@ import {
   ChevronLeft, Star, MapPin, Phone, Scissors, Heart, X, Loader2,
   Route as RouteIcon, UserCheck, UserPlus as UserPlusIcon,
   Grid3x3, Share2, MessageCircle, Eye, Play, Music, Check, Clock,
-  Send, Trash2, Loader, Navigation, Volume2, VolumeX
+  Send, Trash2, Navigation, Volume2, VolumeX
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { navStack } from '../lib/navigationStack';
 import SalonMapView from './SalonMapView';
+import {
+  captureVideoThumbnail,
+  recordPostView,
+  getDeviceId,
+} from '../lib/videoThumbnail';
 
 interface PortfolioPost {
   id: string;
@@ -62,62 +67,18 @@ interface RouteState {
   coords: [number, number][];
 }
 
-function getDeviceId(): string {
-  let deviceId = localStorage.getItem('device_id');
-  if (!deviceId) {
-    deviceId = 'device_' + Date.now() + '_' + Math.random().toString(36).substring(2, 10);
-    localStorage.setItem('device_id', deviceId);
-  }
-  return deviceId;
-}
-
 function isSalonComplete(salon: any, posts: PortfolioPost[]): boolean {
   if (!salon) return false;
   const hasAvatar = !!salon.avatar_url && salon.avatar_url.trim() !== '';
-  const hasLocation = !!salon.latitude && !!salon.longitude &&
-                     salon.latitude !== 0 && salon.longitude !== 0;
+  const hasLocation =
+    !!salon.latitude &&
+    !!salon.longitude &&
+    salon.latitude !== 0 &&
+    salon.longitude !== 0;
   const hasPost = Array.isArray(posts) && posts.length > 0;
   return hasAvatar && hasLocation && hasPost;
 }
 
-// ✅ Enregistre une vue réelle dans la table `views` (1 seule par user/device)
-async function recordPostView(
-  postId: string,
-  userId: string | null
-): Promise<boolean> {
-  try {
-    const deviceId = getDeviceId();
-    const payload: any = {
-      target_type: 'portfolio',
-      target_id: postId,
-    };
-    if (userId) {
-      payload.profile_id = userId;
-      payload.device_id = null;
-    } else {
-      payload.profile_id = null;
-      payload.device_id = deviceId;
-    }
-
-    const { error } = await supabase
-      .from('views')
-      .upsert(payload, {
-        onConflict: 'target_type,target_id,profile_id,device_id',
-        ignoreDuplicates: true,
-      });
-
-    if (error && error.code !== '23505') {
-      console.error('Erreur recordPostView:', error);
-      return false;
-    }
-    return true;
-  } catch (e) {
-    console.error('Exception recordPostView:', e);
-    return false;
-  }
-}
-
-// ✅ Récupère le vrai nombre de vues depuis `views`
 async function fetchRealViewCount(postId: string): Promise<number> {
   try {
     const { count, error } = await supabase
@@ -126,84 +87,27 @@ async function fetchRealViewCount(postId: string): Promise<number> {
       .eq('target_type', 'portfolio')
       .eq('target_id', postId);
 
-    if (error) {
-      console.warn('Erreur fetchRealViewCount:', error);
-      return 0;
-    }
+    if (error) return 0;
     return count || 0;
   } catch {
     return 0;
   }
 }
 
-// ✅ Capture d'une frame vidéo → dataURL (poster)
-async function captureVideoThumbnail(url: string): Promise<string | null> {
-  return new Promise((resolve) => {
-    try {
-      const video = document.createElement('video');
-      video.src = url;
-      video.crossOrigin = 'anonymous';
-      video.muted = true;
-      video.playsInline = true;
-      video.preload = 'auto';
-
-      let settled = false;
-      const finish = (result: string | null) => {
-        if (settled) return;
-        settled = true;
-        try {
-          video.pause();
-          video.removeAttribute('src');
-          video.load();
-        } catch {}
-        resolve(result);
-      };
-
-      video.onloadeddata = () => {
-        try {
-          video.currentTime = Math.min(0.1, (video.duration || 1) / 10);
-        } catch {
-          finish(null);
-        }
-      };
-
-      video.onseeked = () => {
-        try {
-          const canvas = document.createElement('canvas');
-          canvas.width = video.videoWidth || 360;
-          canvas.height = video.videoHeight || 640;
-          const ctx = canvas.getContext('2d');
-          if (!ctx) return finish(null);
-          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-          finish(canvas.toDataURL('image/jpeg', 0.7));
-        } catch {
-          finish(null);
-        }
-      };
-
-      video.onerror = () => finish(null);
-
-      setTimeout(() => finish(null), 8000);
-    } catch {
-      resolve(null);
-    }
-  });
-}
-
-// ✅ Video TikTok-like component
+// ✅ Video TikTok-like component (loop, playsInline, preload intelligent, poster)
 function TikTokVideo({
   src,
   active,
   soundOn,
   onSoundChange,
-  onEnded,
+  poster,
   preload = 'auto',
 }: {
   src: string;
   active: boolean;
   soundOn: boolean;
   onSoundChange: (v: boolean) => void;
-  onEnded?: () => void;
+  poster?: string;
   preload?: 'none' | 'metadata' | 'auto';
 }) {
   const ref = useRef<HTMLVideoElement>(null);
@@ -224,7 +128,9 @@ function TikTokVideo({
       }
     } else {
       v.pause();
-      v.currentTime = 0;
+      try {
+        v.currentTime = 0;
+      } catch {}
       v.muted = true;
     }
   }, [active, soundOn, onSoundChange]);
@@ -239,12 +145,12 @@ function TikTokVideo({
     <video
       ref={ref}
       src={src}
+      poster={poster}
       className="w-full h-full object-contain"
       playsInline
       loop
       preload={preload}
       muted={!soundOn}
-      onEnded={onEnded}
       style={{ backgroundColor: 'black' }}
     />
   );
@@ -296,11 +202,9 @@ export function SalonPublicProfile({
 
   const [shareFeedback, setShareFeedback] = useState<string | null>(null);
 
-  // ✅ Miniatures des vidéos (poster)
   const [videoThumbnails, setVideoThumbnails] = useState<Record<string, string>>({});
   const thumbJobsRef = useRef<Set<string>>(new Set());
 
-  // ✅ Suivi des vues déjà comptées dans cette session (évite le double comptage)
   const viewedPostsRef = useRef<Set<string>>(new Set());
 
   const mapRef = useRef<any>(null);
@@ -310,46 +214,54 @@ export function SalonPublicProfile({
   const savedProfileTabRef = useRef<'grid' | 'reels'>('grid');
 
   // ═══════════════════════════════════════════════════════
-  // 🔥 ENREGISTRER LES ÉCRANS DANS LA PILE
+  // 🔥 NAVIGATION STACK
   // ═══════════════════════════════════════════════════════
   useEffect(() => {
     if (hidden) return;
 
     const handles: { pop: () => void }[] = [];
 
-    handles.push(navStack.push('SalonPublicProfile-Root', () => {
-      onBack();
-      return true;
-    }));
+    handles.push(
+      navStack.push('SalonPublicProfile-Root', () => {
+        onBack();
+        return true;
+      })
+    );
 
     if (feedIndex !== null) {
-      handles.push(navStack.push('SalonPublicProfile-Feed', () => {
-        setFeedIndex(null);
-        setShowComments(false);
-        setComments([]);
-        setNewComment('');
-        return true;
-      }));
+      handles.push(
+        navStack.push('SalonPublicProfile-Feed', () => {
+          setFeedIndex(null);
+          setShowComments(false);
+          setComments([]);
+          setNewComment('');
+          return true;
+        })
+      );
     }
 
     if (showComments) {
-      handles.push(navStack.push('SalonPublicProfile-FeedComments', () => {
-        setShowComments(false);
-        setComments([]);
-        return true;
-      }));
+      handles.push(
+        navStack.push('SalonPublicProfile-FeedComments', () => {
+          setShowComments(false);
+          setComments([]);
+          return true;
+        })
+      );
     }
 
     if (showRouteMap) {
-      handles.push(navStack.push('SalonPublicProfile-RouteMap', () => {
-        setShowRouteMap(false);
-        setRouteInfo(null);
-        return true;
-      }));
+      handles.push(
+        navStack.push('SalonPublicProfile-RouteMap', () => {
+          setShowRouteMap(false);
+          setRouteInfo(null);
+          return true;
+        })
+      );
     }
 
     return () => {
-      handles.forEach(h => h.pop());
+      handles.forEach((h) => h.pop());
     };
   }, [feedIndex, showComments, showRouteMap, onBack, hidden]);
 
@@ -444,7 +356,9 @@ export function SalonPublicProfile({
             .eq('profile_id', profileData.id);
 
           if (reviews && reviews.length > 0) {
-            rating = reviews.reduce((sum: number, r: any) => sum + r.rating, 0) / reviews.length;
+            rating =
+              reviews.reduce((sum: number, r: any) => sum + r.rating, 0) /
+              reviews.length;
             reviewCount = reviews.length;
           }
         } catch (err) {
@@ -463,7 +377,9 @@ export function SalonPublicProfile({
 
         const { data: postsData } = await supabase
           .from('portfolio_posts')
-          .select('id, profile_id, image_url, caption, media_type, like_count, comment_count, view_count, created_at, is_active')
+          .select(
+            'id, profile_id, image_url, caption, media_type, like_count, comment_count, view_count, created_at, is_active'
+          )
           .eq('profile_id', salonId)
           .eq('is_active', true)
           .order('created_at', { ascending: false });
@@ -476,7 +392,6 @@ export function SalonPublicProfile({
         const viewsCountMap: Record<string, number> = {};
 
         if (postIds.length > 0) {
-          // ✅ Likes réels
           const { data: likesData } = await supabase
             .from('likes')
             .select('target_id')
@@ -489,7 +404,6 @@ export function SalonPublicProfile({
             });
           }
 
-          // ✅ Commentaires réels
           const { data: commentsData } = await supabase
             .from('portfolio_comments')
             .select('post_id')
@@ -501,7 +415,6 @@ export function SalonPublicProfile({
             });
           }
 
-          // ✅ VUES RÉELLES depuis la table `views`
           const { data: viewsData, error: viewsError } = await supabase
             .from('views')
             .select('target_id')
@@ -521,11 +434,12 @@ export function SalonPublicProfile({
           ...p,
           like_count: likesCountMap[p.id] ?? (p.like_count || 0),
           comment_count: commentsCountMap[p.id] ?? (p.comment_count || 0),
-          view_count: viewsCountMap[p.id] ?? 0, // ✅ Vues réelles uniquement
+          view_count: viewsCountMap[p.id] ?? 0,
         }));
 
         const complete = isSalonComplete(enrichedSalon, postsWithRealCounts);
-        const isOwn = isAuthenticated && currentUserId === enrichedSalon.user_id;
+        const isOwn =
+          isAuthenticated && currentUserId === enrichedSalon.user_id;
 
         if (!complete && !isOwn) {
           setHidden(true);
@@ -536,8 +450,11 @@ export function SalonPublicProfile({
         setSalon(enrichedSalon);
         setPosts(postsWithRealCounts);
 
-        const onlyVideos = postsWithRealCounts.length > 0 &&
-                           postsWithRealCounts.every((p: PortfolioPost) => p.media_type === 'video');
+        const onlyVideos =
+          postsWithRealCounts.length > 0 &&
+          postsWithRealCounts.every(
+            (p: PortfolioPost) => p.media_type === 'video'
+          );
         if (onlyVideos) {
           savedProfileTabRef.current = 'reels';
           setProfileTab('reels');
@@ -546,7 +463,7 @@ export function SalonPublicProfile({
         // ✅ Générer les miniatures des vidéos (en arrière-plan)
         postsWithRealCounts
           .filter((p) => p.media_type === 'video')
-          .slice(0, 12)
+          .slice(0, 20)
           .forEach(async (p) => {
             if (thumbJobsRef.current.has(p.id)) return;
             thumbJobsRef.current.add(p.id);
@@ -571,10 +488,7 @@ export function SalonPublicProfile({
           console.warn('⚠️ Erreur stories:', err);
         }
 
-        await Promise.all([
-          loadUserLikes(),
-          loadUserRating(profileData.id),
-        ]);
+        await Promise.all([loadUserLikes(), loadUserRating(profileData.id)]);
       } catch (err) {
         console.error('❌ Erreur chargement profil:', err);
         setHidden(true);
@@ -582,7 +496,9 @@ export function SalonPublicProfile({
         if (!cancelled) setLoading(false);
       }
     })();
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+    };
   }, [salonId, isAuthenticated, currentUserId]);
 
   // ═══════════════════════════════════════════════════════
@@ -592,7 +508,7 @@ export function SalonPublicProfile({
     if (hidden) return;
     if (!initialPostId || posts.length === 0) return;
 
-    const index = posts.findIndex(p => p.id === initialPostId);
+    const index = posts.findIndex((p) => p.id === initialPostId);
     if (index < 0) return;
 
     if (feedIndex !== index) {
@@ -632,7 +548,7 @@ export function SalonPublicProfile({
   }, [feedIndex, hidden]);
 
   // ═══════════════════════════════════════════════════════
-  // ✅ ENREGISTRER UNE VUE RÉELLE QUAND ON AFFICHE UN POST DANS LE FEED
+  // ✅ ENREGISTRER UNE VUE RÉELLE QUAND ON AFFICHE UN POST
   // ═══════════════════════════════════════════════════════
   useEffect(() => {
     if (hidden) return;
@@ -641,16 +557,19 @@ export function SalonPublicProfile({
     const post = posts[feedIndex];
     if (!post?.id) return;
 
-    // Ne compter qu'une seule fois par session
     if (viewedPostsRef.current.has(post.id)) return;
     viewedPostsRef.current.add(post.id);
 
     (async () => {
-      const recorded = await recordPostView(post.id, currentUserId || null);
+      const recorded = await recordPostView(
+        post.id,
+        currentUserId || null,
+        supabase
+      );
       if (recorded) {
         const realCount = await fetchRealViewCount(post.id);
-        setPosts(prev =>
-          prev.map(p =>
+        setPosts((prev) =>
+          prev.map((p) =>
             p.id === post.id ? { ...p, view_count: realCount } : p
           )
         );
@@ -699,123 +618,138 @@ export function SalonPublicProfile({
     }
   }, [isAuthenticated, currentUserId]);
 
-  const loadUserRating = useCallback(async (profileId: string) => {
-    try {
-      if (isAuthenticated && currentUserId) {
-        const { data } = await supabase
-          .from('reviews')
-          .select('rating')
-          .eq('profile_id', profileId)
-          .eq('reviewer_id', currentUserId)
-          .maybeSingle();
+  const loadUserRating = useCallback(
+    async (profileId: string) => {
+      try {
+        if (isAuthenticated && currentUserId) {
+          const { data } = await supabase
+            .from('reviews')
+            .select('rating')
+            .eq('profile_id', profileId)
+            .eq('reviewer_id', currentUserId)
+            .maybeSingle();
 
-        if (data) setUserRating(data.rating);
-      } else {
+          if (data) setUserRating(data.rating);
+        } else {
+          const deviceId = getDeviceId();
+          const { data } = await supabase
+            .from('reviews')
+            .select('rating')
+            .eq('profile_id', profileId)
+            .eq('device_id', deviceId)
+            .maybeSingle();
+
+          if (data) setUserRating(data.rating);
+        }
+      } catch (err) {
+        console.warn('⚠️ Erreur loadUserRating:', err);
+      }
+    },
+    [isAuthenticated, currentUserId]
+  );
+
+  const handleRateSalon = useCallback(
+    async (rating: number) => {
+      if (!salon || ratingLoading) return;
+
+      if (isAuthenticated && currentUserId === salon.user_id) {
+        showToast?.('Vous ne pouvez pas noter votre propre salon');
+        return;
+      }
+
+      setRatingLoading(true);
+
+      try {
         const deviceId = getDeviceId();
-        const { data } = await supabase
+
+        if (isAuthenticated && currentUserId) {
+          const { data: existing } = await supabase
+            .from('reviews')
+            .select('id')
+            .eq('profile_id', salon.id)
+            .eq('reviewer_id', currentUserId)
+            .maybeSingle();
+
+          if (existing) {
+            await supabase
+              .from('reviews')
+              .update({ rating, updated_at: new Date().toISOString() })
+              .eq('id', existing.id);
+          } else {
+            await supabase.from('reviews').insert({
+              profile_id: salon.id,
+              reviewer_id: currentUserId,
+              rating,
+              device_id: deviceId,
+            });
+          }
+        } else {
+          const { data: existing } = await supabase
+            .from('reviews')
+            .select('id')
+            .eq('profile_id', salon.id)
+            .eq('device_id', deviceId)
+            .maybeSingle();
+
+          if (existing) {
+            await supabase
+              .from('reviews')
+              .update({ rating, updated_at: new Date().toISOString() })
+              .eq('id', existing.id);
+          } else {
+            await supabase.from('reviews').insert({
+              profile_id: salon.id,
+              rating,
+              device_id: deviceId,
+            });
+          }
+        }
+
+        const { data: allReviews } = await supabase
           .from('reviews')
           .select('rating')
-          .eq('profile_id', profileId)
-          .eq('device_id', deviceId)
-          .maybeSingle();
+          .eq('profile_id', salon.id);
 
-        if (data) setUserRating(data.rating);
+        const newAvg =
+          allReviews && allReviews.length > 0
+            ? allReviews.reduce((sum: number, r: any) => sum + r.rating, 0) /
+              allReviews.length
+            : 0;
+
+        setUserRating(rating);
+        setSalon((prev: any) =>
+          prev
+            ? {
+                ...prev,
+                rating: newAvg,
+                review_count: allReviews?.length || 0,
+              }
+            : prev
+        );
+
+        showToast?.(`✅ Note enregistrée : ${rating} ⭐`);
+      } catch (err) {
+        console.error('Erreur notation:', err);
+        showToast?.('Erreur lors de la notation');
+      } finally {
+        setRatingLoading(false);
       }
-    } catch (err) {
-      console.warn('⚠️ Erreur loadUserRating:', err);
-    }
-  }, [isAuthenticated, currentUserId]);
+    },
+    [salon, isAuthenticated, currentUserId, ratingLoading, showToast]
+  );
 
-  const handleRateSalon = useCallback(async (rating: number) => {
-    if (!salon || ratingLoading) return;
+  const openFeedAtPost = useCallback(
+    (postId: string) => {
+      savedScrollYRef.current = window.scrollY;
+      savedProfileTabRef.current = profileTab;
 
-    if (isAuthenticated && currentUserId === salon.user_id) {
-      showToast?.('Vous ne pouvez pas noter votre propre salon');
-      return;
-    }
-
-    setRatingLoading(true);
-
-    try {
-      const deviceId = getDeviceId();
-
-      if (isAuthenticated && currentUserId) {
-        const { data: existing } = await supabase
-          .from('reviews')
-          .select('id')
-          .eq('profile_id', salon.id)
-          .eq('reviewer_id', currentUserId)
-          .maybeSingle();
-
-        if (existing) {
-          await supabase
-            .from('reviews')
-            .update({ rating, updated_at: new Date().toISOString() })
-            .eq('id', existing.id);
-        } else {
-          await supabase.from('reviews').insert({
-            profile_id: salon.id,
-            reviewer_id: currentUserId,
-            rating,
-            device_id: deviceId,
-          });
-        }
-      } else {
-        const { data: existing } = await supabase
-          .from('reviews')
-          .select('id')
-          .eq('profile_id', salon.id)
-          .eq('device_id', deviceId)
-          .maybeSingle();
-
-        if (existing) {
-          await supabase
-            .from('reviews')
-            .update({ rating, updated_at: new Date().toISOString() })
-            .eq('id', existing.id);
-        } else {
-          await supabase.from('reviews').insert({
-            profile_id: salon.id,
-            rating,
-            device_id: deviceId,
-          });
-        }
+      const index = posts.findIndex((p) => p.id === postId);
+      if (index >= 0) {
+        setFeedIndex(index);
       }
-
-      const { data: allReviews } = await supabase
-        .from('reviews')
-        .select('rating')
-        .eq('profile_id', salon.id);
-
-      const newAvg = allReviews && allReviews.length > 0
-        ? allReviews.reduce((sum: number, r: any) => sum + r.rating, 0) / allReviews.length
-        : 0;
-
-      setUserRating(rating);
-      setSalon((prev: any) => prev ? {
-        ...prev,
-        rating: newAvg,
-        review_count: allReviews?.length || 0,
-      } : prev);
-
-      showToast?.(`✅ Note enregistrée : ${rating} ⭐`);
-    } catch (err) {
-      console.error('Erreur notation:', err);
-      showToast?.('Erreur lors de la notation');
-    } finally {
-      setRatingLoading(false);
-    }
-  }, [salon, isAuthenticated, currentUserId, ratingLoading, showToast]);
-
-  const openFeedAtPost = useCallback((postId: string) => {
-    savedScrollYRef.current = window.scrollY;
-    savedProfileTabRef.current = profileTab;
-
-    const index = posts.findIndex(p => p.id === postId);
-    if (index >= 0) {
-      setFeedIndex(index);
-    }
-  }, [posts, profileTab]);
+    },
+    [posts, profileTab]
+  );
 
   const closeFeed = useCallback(() => {
     setFeedIndex(null);
@@ -866,7 +800,10 @@ export function SalonPublicProfile({
   useEffect(() => {
     if (hidden) return;
     if (showComments) {
-      setTimeout(() => commentsEndRef.current?.scrollIntoView({ behavior: 'smooth' }), 100);
+      setTimeout(
+        () => commentsEndRef.current?.scrollIntoView({ behavior: 'smooth' }),
+        100
+      );
     }
   }, [comments.length, showComments, hidden]);
 
@@ -891,7 +828,8 @@ export function SalonPublicProfile({
           .maybeSingle();
 
         if (profile) {
-          authorName = profile.full_name || profile.salon_name || 'Utilisateur';
+          authorName =
+            profile.full_name || profile.salon_name || 'Utilisateur';
           authorAvatar = profile.avatar_url || null;
         }
       } else {
@@ -920,160 +858,199 @@ export function SalonPublicProfile({
 
       if (error) {
         console.error('Erreur insertion commentaire:', error);
-        showToast?.('Erreur lors de l\'envoi');
+        showToast?.("Erreur lors de l'envoi");
         return;
       }
 
-      setComments(prev => [...prev, inserted as Comment]);
+      setComments((prev) => [...prev, inserted as Comment]);
       setNewComment('');
 
-      setPosts(prev => prev.map(p =>
-        p.id === currentPost.id
-          ? { ...p, comment_count: (p.comment_count || 0) + 1 }
-          : p
-      ));
+      setPosts((prev) =>
+        prev.map((p) =>
+          p.id === currentPost.id
+            ? { ...p, comment_count: (p.comment_count || 0) + 1 }
+            : p
+        )
+      );
 
       await supabase
         .from('portfolio_posts')
         .update({ comment_count: (currentPost.comment_count || 0) + 1 })
         .eq('id', currentPost.id);
-
     } catch (err) {
       console.error('Exception addComment:', err);
       showToast?.('Erreur');
     } finally {
       setPostingComment(false);
     }
-  }, [posts, feedIndex, newComment, postingComment, isAuthenticated, currentUserId, showToast]);
+  }, [
+    posts,
+    feedIndex,
+    newComment,
+    postingComment,
+    isAuthenticated,
+    currentUserId,
+    showToast,
+  ]);
 
-  const handleDeleteComment = useCallback(async (commentId: string) => {
-    const currentPost = feedIndex !== null ? posts[feedIndex] : null;
-    if (!currentPost) return;
+  const handleDeleteComment = useCallback(
+    async (commentId: string) => {
+      const currentPost = feedIndex !== null ? posts[feedIndex] : null;
+      if (!currentPost) return;
 
-    setDeletingCommentId(commentId);
-    try {
-      const { error } = await supabase
-        .from('portfolio_comments')
-        .delete()
-        .eq('id', commentId);
+      setDeletingCommentId(commentId);
+      try {
+        const { error } = await supabase
+          .from('portfolio_comments')
+          .delete()
+          .eq('id', commentId);
 
-      if (error) {
-        console.error('Erreur suppression:', error);
-        return;
-      }
-
-      setComments(prev => prev.filter(c => c.id !== commentId));
-
-      setPosts(prev => prev.map(p =>
-        p.id === currentPost.id
-          ? { ...p, comment_count: Math.max((p.comment_count || 1) - 1, 0) }
-          : p
-      ));
-
-      await supabase
-        .from('portfolio_posts')
-        .update({ comment_count: Math.max((currentPost.comment_count || 1) - 1, 0) })
-        .eq('id', currentPost.id);
-
-    } catch (err) {
-      console.error('Exception deleteComment:', err);
-    } finally {
-      setDeletingCommentId(null);
-    }
-  }, [posts, feedIndex]);
-
-  const toggleLike = useCallback(async (post: PortfolioPost) => {
-    const wasLiked = userLikes.has(post.id);
-
-    setUserLikes(prev => {
-      const next = new Set(prev);
-      if (wasLiked) next.delete(post.id); else next.add(post.id);
-      return next;
-    });
-
-    setPosts(prev => prev.map(p =>
-      p.id === post.id
-        ? { ...p, like_count: Math.max((p.like_count || 0) + (wasLiked ? -1 : 1), 0) }
-        : p
-    ));
-
-    try {
-      const deviceId = getDeviceId();
-
-      if (isAuthenticated && currentUserId) {
-        const { data: userProfile } = await supabase
-          .from('profiles')
-          .select('id')
-          .eq('user_id', currentUserId)
-          .maybeSingle();
-
-        if (!userProfile) return;
-
-        if (wasLiked) {
-          await supabase
-            .from('likes')
-            .delete()
-            .eq('profile_id', userProfile.id)
-            .eq('target_type', 'portfolio')
-            .eq('target_id', post.id);
-        } else {
-          const { error } = await supabase
-            .from('likes')
-            .upsert(
-              {
-                profile_id: userProfile.id,
-                target_type: 'portfolio',
-                target_id: post.id,
-              },
-              { onConflict: 'profile_id,target_type,target_id' }
-            );
-          if (error && error.code !== '23505') throw error;
+        if (error) {
+          console.error('Erreur suppression:', error);
+          return;
         }
-      } else {
-        const { data: existing } = await supabase
-          .from('likes')
-          .select('id')
-          .eq('device_id', deviceId)
-          .eq('target_type', 'portfolio')
-          .eq('target_id', post.id)
-          .maybeSingle();
 
-        if (wasLiked) {
-          if (existing) {
-            await supabase.from('likes').delete().eq('id', existing.id);
+        setComments((prev) => prev.filter((c) => c.id !== commentId));
+
+        setPosts((prev) =>
+          prev.map((p) =>
+            p.id === currentPost.id
+              ? {
+                  ...p,
+                  comment_count: Math.max((p.comment_count || 1) - 1, 0),
+                }
+              : p
+          )
+        );
+
+        await supabase
+          .from('portfolio_posts')
+          .update({
+            comment_count: Math.max((currentPost.comment_count || 1) - 1, 0),
+          })
+          .eq('id', currentPost.id);
+      } catch (err) {
+        console.error('Exception deleteComment:', err);
+      } finally {
+        setDeletingCommentId(null);
+      }
+    },
+    [posts, feedIndex]
+  );
+
+  const toggleLike = useCallback(
+    async (post: PortfolioPost) => {
+      const wasLiked = userLikes.has(post.id);
+
+      setUserLikes((prev) => {
+        const next = new Set(prev);
+        if (wasLiked) next.delete(post.id);
+        else next.add(post.id);
+        return next;
+      });
+
+      setPosts((prev) =>
+        prev.map((p) =>
+          p.id === post.id
+            ? {
+                ...p,
+                like_count: Math.max(
+                  (p.like_count || 0) + (wasLiked ? -1 : 1),
+                  0
+                ),
+              }
+            : p
+        )
+      );
+
+      try {
+        const deviceId = getDeviceId();
+
+        if (isAuthenticated && currentUserId) {
+          const { data: userProfile } = await supabase
+            .from('profiles')
+            .select('id')
+            .eq('user_id', currentUserId)
+            .maybeSingle();
+
+          if (!userProfile) return;
+
+          if (wasLiked) {
+            await supabase
+              .from('likes')
+              .delete()
+              .eq('profile_id', userProfile.id)
+              .eq('target_type', 'portfolio')
+              .eq('target_id', post.id);
+          } else {
+            const { error } = await supabase
+              .from('likes')
+              .upsert(
+                {
+                  profile_id: userProfile.id,
+                  target_type: 'portfolio',
+                  target_id: post.id,
+                },
+                { onConflict: 'profile_id,target_type,target_id' }
+              );
+            if (error && error.code !== '23505') throw error;
           }
-        } else if (!existing) {
-          const { error } = await supabase
+        } else {
+          const { data: existing } = await supabase
             .from('likes')
-            .insert({
+            .select('id')
+            .eq('device_id', deviceId)
+            .eq('target_type', 'portfolio')
+            .eq('target_id', post.id)
+            .maybeSingle();
+
+          if (wasLiked) {
+            if (existing) {
+              await supabase.from('likes').delete().eq('id', existing.id);
+            }
+          } else if (!existing) {
+            const { error } = await supabase.from('likes').insert({
               device_id: deviceId,
               target_type: 'portfolio',
               target_id: post.id,
             });
-          if (error && error.code !== '23505') throw error;
+            if (error && error.code !== '23505') throw error;
+          }
         }
+
+        const newCount = Math.max(
+          (post.like_count || 0) + (wasLiked ? -1 : 1),
+          0
+        );
+        await supabase
+          .from('portfolio_posts')
+          .update({ like_count: newCount })
+          .eq('id', post.id);
+      } catch (err) {
+        console.error('Erreur like:', err);
+        setUserLikes((prev) => {
+          const next = new Set(prev);
+          if (wasLiked) next.add(post.id);
+          else next.delete(post.id);
+          return next;
+        });
+        setPosts((prev) =>
+          prev.map((p) =>
+            p.id === post.id
+              ? {
+                  ...p,
+                  like_count: Math.max(
+                    (p.like_count || 0) + (wasLiked ? 1 : -1),
+                    0
+                  ),
+                }
+              : p
+          )
+        );
       }
-
-      const newCount = Math.max((post.like_count || 0) + (wasLiked ? -1 : 1), 0);
-      await supabase
-        .from('portfolio_posts')
-        .update({ like_count: newCount })
-        .eq('id', post.id);
-
-    } catch (err) {
-      console.error('Erreur like:', err);
-      setUserLikes(prev => {
-        const next = new Set(prev);
-        if (wasLiked) next.add(post.id); else next.delete(post.id);
-        return next;
-      });
-      setPosts(prev => prev.map(p =>
-        p.id === post.id
-          ? { ...p, like_count: Math.max((p.like_count || 0) + (wasLiked ? 1 : -1), 0) }
-          : p
-      ));
-    }
-  }, [isAuthenticated, currentUserId, userLikes]);
+    },
+    [isAuthenticated, currentUserId, userLikes]
+  );
 
   const handleStartItinerary = useCallback(async () => {
     if (!salon?.latitude || !salon?.longitude) {
@@ -1081,7 +1058,7 @@ export function SalonPublicProfile({
       return;
     }
     if (!userLocation) {
-      showToast?.('Activez votre position pour voir l\'itinéraire');
+      showToast?.("Activez votre position pour voir l'itinéraire");
       return;
     }
 
@@ -1113,7 +1090,7 @@ export function SalonPublicProfile({
       });
     } catch (err) {
       console.error('Erreur itinéraire:', err);
-      setRouteError("Itinéraire indisponible");
+      setRouteError('Itinéraire indisponible');
       showToast?.('Ouverture dans Google Maps à la place...');
       window.open(
         `https://www.google.com/maps/dir/?api=1&destination=${salon.latitude},${salon.longitude}`,
@@ -1170,16 +1147,23 @@ export function SalonPublicProfile({
     }
   }, [salon, salonId]);
 
-  const isMyComment = useCallback((comment: Comment): boolean => {
-    if (isAuthenticated && currentUserId && comment.profile_id === currentUserId) {
-      return true;
-    }
-    const deviceId = getDeviceId();
-    if (!isAuthenticated && comment.device_id === deviceId) {
-      return true;
-    }
-    return false;
-  }, [isAuthenticated, currentUserId]);
+  const isMyComment = useCallback(
+    (comment: Comment): boolean => {
+      if (
+        isAuthenticated &&
+        currentUserId &&
+        comment.profile_id === currentUserId
+      ) {
+        return true;
+      }
+      const deviceId = getDeviceId();
+      if (!isAuthenticated && comment.device_id === deviceId) {
+        return true;
+      }
+      return false;
+    },
+    [isAuthenticated, currentUserId]
+  );
 
   const formatRelativeTime = (dateStr: string): string => {
     try {
@@ -1189,11 +1173,14 @@ export function SalonPublicProfile({
       const hours = Math.floor(minutes / 60);
       const days = Math.floor(hours / 24);
 
-      if (seconds < 60) return 'à l\'instant';
+      if (seconds < 60) return "à l'instant";
       if (minutes < 60) return `il y a ${minutes} min`;
       if (hours < 24) return `il y a ${hours} h`;
       if (days < 7) return `il y a ${days} j`;
-      return new Date(dateStr).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short' });
+      return new Date(dateStr).toLocaleDateString('fr-FR', {
+        day: '2-digit',
+        month: 'short',
+      });
     } catch {
       return '';
     }
@@ -1205,14 +1192,18 @@ export function SalonPublicProfile({
 
   if (loading) {
     return (
-      <div translate="no" className="min-h-full bg-black flex items-center justify-center">
+      <div
+        translate="no"
+        className="min-h-full bg-black flex items-center justify-center"
+      >
         <Loader2 className="w-8 h-8 text-white animate-spin" />
       </div>
     );
   }
 
   const displayName = salon.salon_name || salon.full_name || 'Salon';
-  const hasValidSlug = typeof salon.slug === 'string' && salon.slug.trim().length > 0;
+  const hasValidSlug =
+    typeof salon.slug === 'string' && salon.slug.trim().length > 0;
   const canBook = hasValidSlug && !!onBook;
   const isOwnProfile = isAuthenticated && currentUserId === salon.user_id;
   const hasActiveStories = stories.length > 0;
@@ -1225,9 +1216,15 @@ export function SalonPublicProfile({
   // ═══════════════════════════════════════════════════════════
   if (showRouteMap) {
     return (
-      <div translate="no" className="fixed inset-0 z-[200] bg-zinc-950 flex flex-col">
+      <div
+        translate="no"
+        className="fixed inset-0 z-[200] bg-zinc-950 flex flex-col"
+      >
         <header className="bg-black/95 backdrop-blur-md border-b border-zinc-800 flex items-center gap-3 px-4 h-14 flex-shrink-0">
-          <button onClick={closeRouteMap} className="p-1 text-white hover:opacity-80">
+          <button
+            onClick={closeRouteMap}
+            className="p-1 text-white hover:opacity-80"
+          >
             <ChevronLeft className="w-6 h-6" />
           </button>
           <div className="flex-1 min-w-0">
@@ -1240,23 +1237,25 @@ export function SalonPublicProfile({
           <div className="absolute inset-0">
             <SalonMapView
               ref={mapRef}
-              salons={[{
-                id: salon.id,
-                user_id: salon.user_id,
-                full_name: salon.full_name,
-                salon_name: salon.salon_name,
-                phone: salon.phone,
-                email: salon.email,
-                address: salon.address,
-                latitude: salon.latitude,
-                longitude: salon.longitude,
-                avatar_url: salon.avatar_url,
-                cover_image: salon.cover_image,
-                description: salon.description,
-                is_active: true,
-                created_at: salon.created_at,
-                slug: salon.slug,
-              }]}
+              salons={[
+                {
+                  id: salon.id,
+                  user_id: salon.user_id,
+                  full_name: salon.full_name,
+                  salon_name: salon.salon_name,
+                  phone: salon.phone,
+                  email: salon.email,
+                  address: salon.address,
+                  latitude: salon.latitude,
+                  longitude: salon.longitude,
+                  avatar_url: salon.avatar_url,
+                  cover_image: salon.cover_image,
+                  description: salon.description,
+                  is_active: true,
+                  created_at: salon.created_at,
+                  slug: salon.slug,
+                },
+              ]}
               userLocation={userLocation}
               radiusFilter={Infinity}
               activeSalonId={salon.id}
@@ -1272,7 +1271,9 @@ export function SalonPublicProfile({
             <div className="absolute inset-0 bg-black/50 backdrop-blur-sm flex items-center justify-center z-20">
               <div className="bg-zinc-900 border border-zinc-700 rounded-2xl px-6 py-5 flex flex-col items-center gap-3 shadow-2xl">
                 <Loader2 className="w-7 h-7 text-emerald-400 animate-spin" />
-                <p className="text-white text-sm font-medium">Calcul de l'itinéraire...</p>
+                <p className="text-white text-sm font-medium">
+                  Calcul de l'itinéraire...
+                </p>
               </div>
             </div>
           )}
@@ -1283,7 +1284,11 @@ export function SalonPublicProfile({
                 <div className="flex items-center gap-3">
                   <div className="w-12 h-12 rounded-full bg-zinc-800 overflow-hidden flex-shrink-0 border-2 border-emerald-400">
                     {salon.avatar_url ? (
-                      <img src={salon.avatar_url} alt="" className="w-full h-full object-cover" />
+                      <img
+                        src={salon.avatar_url}
+                        alt=""
+                        className="w-full h-full object-cover"
+                      />
                     ) : (
                       <div className="w-full h-full flex items-center justify-center">
                         <Scissors className="w-5 h-5 text-white" />
@@ -1291,7 +1296,9 @@ export function SalonPublicProfile({
                     )}
                   </div>
                   <div className="flex-1 min-w-0">
-                    <p className="text-white font-semibold text-sm truncate">{displayName}</p>
+                    <p className="text-white font-semibold text-sm truncate">
+                      {displayName}
+                    </p>
                     <div className="flex items-center gap-3 mt-0.5">
                       <span className="flex items-center gap-1 text-emerald-400 text-xs font-bold">
                         <RouteIcon className="w-3.5 h-3.5" />
@@ -1301,7 +1308,9 @@ export function SalonPublicProfile({
                         <Clock className="w-3.5 h-3.5" />
                         {routeInfo.durationMin < 60
                           ? `${Math.round(routeInfo.durationMin)} min`
-                          : `${Math.floor(routeInfo.durationMin / 60)} h ${Math.round(routeInfo.durationMin % 60)} min`}
+                          : `${Math.floor(routeInfo.durationMin / 60)} h ${Math.round(
+                              routeInfo.durationMin % 60
+                            )} min`}
                       </span>
                     </div>
                   </div>
@@ -1345,13 +1354,18 @@ export function SalonPublicProfile({
   if (feedIndex !== null) {
     return (
       <div
-        key={`feed-${fromPublicFeed ? 'public' : 'profile'}-${initialPostId || 'none'}`}
+        key={`feed-${fromPublicFeed ? 'public' : 'profile'}-${
+          initialPostId || 'none'
+        }`}
         translate="no"
         className="fixed inset-0 bg-black text-white overflow-hidden"
       >
         <header className="absolute top-0 left-0 right-0 z-40 bg-gradient-to-b from-black/90 to-transparent px-4 pt-4 pb-8 pointer-events-none">
           <div className="flex items-center gap-3 pointer-events-auto">
-            <button onClick={closeFeed} className="p-1 text-white hover:opacity-80">
+            <button
+              onClick={closeFeed}
+              className="p-1 text-white hover:opacity-80"
+            >
               <ChevronLeft className="w-6 h-6" />
             </button>
             <h1 className="flex-1 font-bold text-base truncate">
@@ -1371,7 +1385,10 @@ export function SalonPublicProfile({
         <div
           ref={feedRef}
           className="h-full overflow-y-scroll snap-y snap-mandatory"
-          style={{ scrollSnapType: 'y mandatory', WebkitOverflowScrolling: 'touch' }}
+          style={{
+            scrollSnapType: 'y mandatory',
+            WebkitOverflowScrolling: 'touch',
+          }}
           onScroll={(e) => {
             const target = e.currentTarget;
             const idx = Math.round(target.scrollTop / target.clientHeight);
@@ -1385,6 +1402,7 @@ export function SalonPublicProfile({
             const isLiked = userLikes.has(post.id);
             const isVideo = post.media_type === 'video';
             const isActive = index === feedIndex;
+            const poster = videoThumbnails[post.id];
 
             return (
               <div
@@ -1400,6 +1418,12 @@ export function SalonPublicProfile({
                       active={isActive}
                       soundOn={feedSoundOn}
                       onSoundChange={setFeedSoundOn}
+                      poster={poster}
+                      preload={
+                        isActive || index === feedIndex + 1
+                          ? 'auto'
+                          : 'metadata'
+                      }
                     />
                   ) : (
                     <img
@@ -1415,10 +1439,14 @@ export function SalonPublicProfile({
 
                 {isVideo && (
                   <button
-                    onClick={() => setFeedSoundOn(s => !s)}
+                    onClick={() => setFeedSoundOn((s) => !s)}
                     className="absolute top-20 right-4 z-30 p-2.5 rounded-full bg-black/50 backdrop-blur-sm text-white active:scale-95"
                   >
-                    {feedSoundOn ? <Volume2 className="w-5 h-5" /> : <VolumeX className="w-5 h-5" />}
+                    {feedSoundOn ? (
+                      <Volume2 className="w-5 h-5" />
+                    ) : (
+                      <VolumeX className="w-5 h-5" />
+                    )}
                   </button>
                 )}
 
@@ -1430,7 +1458,9 @@ export function SalonPublicProfile({
                     <div className="w-12 h-12 rounded-full bg-black/40 backdrop-blur-sm flex items-center justify-center">
                       <Heart
                         className={`w-7 h-7 transition ${
-                          isLiked ? 'fill-red-500 text-red-500' : 'text-white'
+                          isLiked
+                            ? 'fill-red-500 text-red-500'
+                            : 'text-white'
                         }`}
                       />
                     </div>
@@ -1488,7 +1518,11 @@ export function SalonPublicProfile({
                   >
                     <div className="w-9 h-9 rounded-full overflow-hidden bg-zinc-800 border border-white/20 flex-shrink-0">
                       {salon.avatar_url ? (
-                        <img src={salon.avatar_url} alt="" className="w-full h-full object-cover" />
+                        <img
+                          src={salon.avatar_url}
+                          alt=""
+                          className="w-full h-full object-cover"
+                        />
                       ) : (
                         <div className="w-full h-full flex items-center justify-center">
                           <Scissors className="w-4 h-4 text-white" />
@@ -1517,7 +1551,10 @@ export function SalonPublicProfile({
                   <div className="flex items-center gap-1.5 mt-1.5 text-white/90 text-xs">
                     <Music className="w-3 h-3" />
                     <span className="drop-shadow-lg truncate">
-                      {post.media_type === 'video' ? 'Vidéo originale' : 'Publication'} • {formatRelativeTime(post.created_at)}
+                      {post.media_type === 'video'
+                        ? 'Vidéo originale'
+                        : 'Publication'}{' '}
+                      • {formatRelativeTime(post.created_at)}
                     </span>
                   </div>
                 </div>
@@ -1560,8 +1597,12 @@ export function SalonPublicProfile({
                 ) : comments.length === 0 ? (
                   <div className="flex flex-col items-center justify-center py-16 text-center">
                     <MessageCircle className="w-12 h-12 text-zinc-700 mb-3" />
-                    <p className="text-white font-semibold text-sm">Aucun commentaire</p>
-                    <p className="text-zinc-500 text-xs mt-1">Soyez le premier à commenter</p>
+                    <p className="text-white font-semibold text-sm">
+                      Aucun commentaire
+                    </p>
+                    <p className="text-zinc-500 text-xs mt-1">
+                      Soyez le premier à commenter
+                    </p>
                   </div>
                 ) : (
                   <div className="space-y-4">
@@ -1570,10 +1611,17 @@ export function SalonPublicProfile({
                       const isDeleting = deletingCommentId === comment.id;
 
                       return (
-                        <div key={comment.id} className="flex items-start gap-3 group">
+                        <div
+                          key={comment.id}
+                          className="flex items-start gap-3 group"
+                        >
                           <div className="w-9 h-9 rounded-full bg-zinc-800 overflow-hidden flex-shrink-0 border border-zinc-700">
                             {comment.author_avatar ? (
-                              <img src={comment.author_avatar} alt="" className="w-full h-full object-cover" />
+                              <img
+                                src={comment.author_avatar}
+                                alt=""
+                                className="w-full h-full object-cover"
+                              />
                             ) : (
                               <div className="w-full h-full flex items-center justify-center">
                                 <Scissors className="w-4 h-4 text-zinc-500" />
@@ -1582,9 +1630,12 @@ export function SalonPublicProfile({
                           </div>
                           <div className="flex-1 min-w-0">
                             <p className="text-sm leading-relaxed break-words">
-                              <span className="font-semibold text-white">{comment.author_name}</span>
-                              {' '}
-                              <span className="text-zinc-200">{comment.content}</span>
+                              <span className="font-semibold text-white">
+                                {comment.author_name}
+                              </span>{' '}
+                              <span className="text-zinc-200">
+                                {comment.content}
+                              </span>
                             </p>
                             <p className="text-[10px] text-zinc-500 mt-0.5">
                               {formatRelativeTime(comment.created_at)}
@@ -1657,7 +1708,10 @@ export function SalonPublicProfile({
   return (
     <div translate="no" className="min-h-full bg-black text-white pb-20">
       <header className="sticky top-0 z-40 bg-black/95 backdrop-blur-md border-b border-zinc-800 flex items-center gap-3 px-4 h-14">
-        <button onClick={onBack} className="p-1 -ml-1 text-white hover:opacity-80">
+        <button
+          onClick={onBack}
+          className="p-1 -ml-1 text-white hover:opacity-80"
+        >
           <ChevronLeft className="w-6 h-6" />
         </button>
         <h1 className="flex-1 font-bold text-base truncate">
@@ -1685,7 +1739,11 @@ export function SalonPublicProfile({
       <div className="relative">
         <div className="h-32 bg-gradient-to-br from-indigo-600 to-purple-600">
           {salon.cover_image && (
-            <img src={salon.cover_image} alt="" className="w-full h-full object-cover" />
+            <img
+              src={salon.cover_image}
+              alt=""
+              className="w-full h-full object-cover"
+            />
           )}
           <div className="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent" />
         </div>
@@ -1699,7 +1757,11 @@ export function SalonPublicProfile({
                 <div className="w-full h-full rounded-full bg-black p-[2px]">
                   <div className="w-full h-full rounded-full overflow-hidden bg-zinc-800 flex items-center justify-center">
                     {salon.avatar_url ? (
-                      <img src={salon.avatar_url} alt="" className="w-full h-full object-cover" />
+                      <img
+                        src={salon.avatar_url}
+                        alt=""
+                        className="w-full h-full object-cover"
+                      />
                     ) : (
                       <Scissors className="w-10 h-10 text-white" />
                     )}
@@ -1709,7 +1771,11 @@ export function SalonPublicProfile({
             ) : (
               <div className="w-24 h-24 rounded-full overflow-hidden bg-zinc-800 border-2 border-zinc-700 flex items-center justify-center">
                 {salon.avatar_url ? (
-                  <img src={salon.avatar_url} alt="" className="w-full h-full object-cover" />
+                  <img
+                    src={salon.avatar_url}
+                    alt=""
+                    className="w-full h-full object-cover"
+                  />
                 ) : (
                   <Scissors className="w-10 h-10 text-white" />
                 )}
@@ -1718,7 +1784,9 @@ export function SalonPublicProfile({
           </div>
 
           <div className="flex-1 min-w-0 pb-1">
-            <h2 className="text-white font-bold text-lg truncate">{displayName}</h2>
+            <h2 className="text-white font-bold text-lg truncate">
+              {displayName}
+            </h2>
             <p className="text-zinc-400 text-xs truncate">
               @{displayName.toLowerCase().replace(/\s/g, '_')}
             </p>
@@ -1728,27 +1796,41 @@ export function SalonPublicProfile({
         <div className="grid grid-cols-4 gap-2 py-4 border-y border-zinc-800 mb-4">
           <div className="text-center">
             <p className="text-white font-bold text-base">{posts.length}</p>
-            <p className="text-zinc-500 text-[10px] uppercase tracking-wider">Publications</p>
+            <p className="text-zinc-500 text-[10px] uppercase tracking-wider">
+              Publications
+            </p>
           </div>
           <div className="text-center">
-            <p className="text-white font-bold text-base">{salon.followers_count || 0}</p>
-            <p className="text-zinc-500 text-[10px] uppercase tracking-wider">Abonnés</p>
+            <p className="text-white font-bold text-base">
+              {salon.followers_count || 0}
+            </p>
+            <p className="text-zinc-500 text-[10px] uppercase tracking-wider">
+              Abonnés
+            </p>
           </div>
           <div className="text-center">
             <p className="text-white font-bold text-base flex items-center justify-center gap-0.5">
               <Star className="w-3.5 h-3.5 text-yellow-400 fill-yellow-400" />
               {(salon.rating || 0).toFixed(1)}
             </p>
-            <p className="text-zinc-500 text-[10px] uppercase tracking-wider">Note</p>
+            <p className="text-zinc-500 text-[10px] uppercase tracking-wider">
+              Note
+            </p>
           </div>
           <div className="text-center">
-            <p className="text-white font-bold text-base">{salon.review_count || 0}</p>
-            <p className="text-zinc-500 text-[10px] uppercase tracking-wider">Avis</p>
+            <p className="text-white font-bold text-base">
+              {salon.review_count || 0}
+            </p>
+            <p className="text-zinc-500 text-[10px] uppercase tracking-wider">
+              Avis
+            </p>
           </div>
         </div>
 
         {salon.description && (
-          <p className="text-zinc-300 text-sm mb-4 whitespace-pre-wrap">{salon.description}</p>
+          <p className="text-zinc-300 text-sm mb-4 whitespace-pre-wrap">
+            {salon.description}
+          </p>
         )}
 
         {!isOwnProfile && (
@@ -1758,9 +1840,10 @@ export function SalonPublicProfile({
             </p>
             <div className="flex items-center gap-2 mb-2">
               {[1, 2, 3, 4, 5].map((star) => {
-                const isActive = hoverRating !== null
-                  ? star <= hoverRating
-                  : star <= (userRating || 0);
+                const isActive =
+                  hoverRating !== null
+                    ? star <= hoverRating
+                    : star <= (userRating || 0);
 
                 return (
                   <button
@@ -1773,7 +1856,9 @@ export function SalonPublicProfile({
                   >
                     <Star
                       className={`w-9 h-9 transition-colors ${
-                        isActive ? 'fill-yellow-400 text-yellow-400' : 'text-zinc-600'
+                        isActive
+                          ? 'fill-yellow-400 text-yellow-400'
+                          : 'text-zinc-600'
                       }`}
                     />
                   </button>
@@ -1784,9 +1869,13 @@ export function SalonPublicProfile({
               )}
             </div>
             {userRating ? (
-              <p className="text-emerald-400 text-xs font-medium">✅ Vous avez noté {userRating}/5</p>
+              <p className="text-emerald-400 text-xs font-medium">
+                ✅ Vous avez noté {userRating}/5
+              </p>
             ) : (
-              <p className="text-zinc-500 text-xs">Touchez une étoile pour noter</p>
+              <p className="text-zinc-500 text-xs">
+                Touchez une étoile pour noter
+              </p>
             )}
           </div>
         )}
@@ -1796,8 +1885,12 @@ export function SalonPublicProfile({
             <div className="flex items-start gap-3 bg-zinc-900 rounded-xl p-3">
               <MapPin className="w-4 h-4 text-emerald-400 flex-shrink-0 mt-0.5" />
               <div className="flex-1 min-w-0">
-                <p className="text-zinc-400 text-[10px] uppercase tracking-wider mb-0.5">Adresse</p>
-                <p className="text-white text-sm break-words">{salon.address}</p>
+                <p className="text-zinc-400 text-[10px] uppercase tracking-wider mb-0.5">
+                  Adresse
+                </p>
+                <p className="text-white text-sm break-words">
+                  {salon.address}
+                </p>
               </div>
             </div>
           )}
@@ -1809,7 +1902,9 @@ export function SalonPublicProfile({
             >
               <Phone className="w-4 h-4 text-emerald-400 flex-shrink-0" />
               <div className="flex-1 min-w-0">
-                <p className="text-zinc-400 text-[10px] uppercase tracking-wider mb-0.5">Téléphone</p>
+                <p className="text-zinc-400 text-[10px] uppercase tracking-wider mb-0.5">
+                  Téléphone
+                </p>
                 <p className="text-white text-sm">{salon.phone}</p>
               </div>
             </a>
@@ -1854,9 +1949,13 @@ export function SalonPublicProfile({
               }`}
             >
               {following ? (
-                <><UserCheck className="w-4 h-4" /> Suivi</>
+                <>
+                  <UserCheck className="w-4 h-4" /> Suivi
+                </>
               ) : (
-                <><UserPlusIcon className="w-4 h-4" /> Suivre ce salon</>
+                <>
+                  <UserPlusIcon className="w-4 h-4" /> Suivre ce salon
+                </>
               )}
             </button>
           )}
@@ -1872,7 +1971,9 @@ export function SalonPublicProfile({
                 setProfileTab('grid');
               }}
               className={`flex-1 py-3 flex items-center justify-center gap-2 text-xs font-semibold transition ${
-                profileTab === 'grid' ? 'text-white border-b-2 border-white' : 'text-zinc-500'
+                profileTab === 'grid'
+                  ? 'text-white border-b-2 border-white'
+                  : 'text-zinc-500'
               }`}
             >
               <Grid3x3 className="w-4 h-4" /> PHOTOS
@@ -1883,7 +1984,9 @@ export function SalonPublicProfile({
                 setProfileTab('reels');
               }}
               className={`flex-1 py-3 flex items-center justify-center gap-2 text-xs font-semibold transition ${
-                profileTab === 'reels' ? 'text-white border-b-2 border-white' : 'text-zinc-500'
+                profileTab === 'reels'
+                  ? 'text-white border-b-2 border-white'
+                  : 'text-zinc-500'
               }`}
             >
               <Music className="w-4 h-4" /> VIDÉOS
@@ -1897,7 +2000,9 @@ export function SalonPublicProfile({
                   <div className="w-16 h-16 rounded-full border-2 border-zinc-700 flex items-center justify-center mb-3">
                     <Grid3x3 className="w-7 h-7 text-zinc-600" />
                   </div>
-                  <p className="text-white font-semibold text-sm">Aucune photo</p>
+                  <p className="text-white font-semibold text-sm">
+                    Aucune photo
+                  </p>
                   {reelsPosts.length > 0 && (
                     <button
                       onClick={() => {
@@ -1906,7 +2011,8 @@ export function SalonPublicProfile({
                       }}
                       className="mt-3 text-emerald-400 text-xs font-semibold underline"
                     >
-                      Voir les {reelsPosts.length} vidéo{reelsPosts.length > 1 ? 's' : ''}
+                      Voir les {reelsPosts.length} vidéo
+                      {reelsPosts.length > 1 ? 's' : ''}
                     </button>
                   )}
                 </div>
@@ -1952,7 +2058,9 @@ export function SalonPublicProfile({
                   <div className="w-16 h-16 rounded-full border-2 border-zinc-700 flex items-center justify-center mb-3">
                     <Music className="w-7 h-7 text-zinc-600" />
                   </div>
-                  <p className="text-white font-semibold text-sm">Aucune vidéo</p>
+                  <p className="text-white font-semibold text-sm">
+                    Aucune vidéo
+                  </p>
                   {gridPosts.length > 0 && (
                     <button
                       onClick={() => {
@@ -1961,7 +2069,8 @@ export function SalonPublicProfile({
                       }}
                       className="mt-3 text-emerald-400 text-xs font-semibold underline"
                     >
-                      Voir les {gridPosts.length} photo{gridPosts.length > 1 ? 's' : ''}
+                      Voir les {gridPosts.length} photo
+                      {gridPosts.length > 1 ? 's' : ''}
                     </button>
                   )}
                 </div>
