@@ -575,28 +575,6 @@ export default function PublicHomePage({
   const [followLoading, setFollowLoading] = useState<Record<string, boolean>>({});
   const searchInputRef = useRef<HTMLInputElement>(null);
   const mapSectionRef = useRef<HTMLDivElement>(null);
-  const [showDownArrow, setShowDownArrow] = useState(true);
-
-  // La flèche reste visible au début puis disparaît dès que le visiteur défile.
-  useEffect(() => {
-    const handleScroll = () => {
-      setShowDownArrow(window.scrollY < 100);
-    };
-
-    handleScroll();
-    window.addEventListener('scroll', handleScroll, { passive: true });
-
-    return () => {
-      window.removeEventListener('scroll', handleScroll);
-    };
-  }, []);
-
-  const scrollToMapSection = useCallback(() => {
-    mapSectionRef.current?.scrollIntoView({
-      behavior: 'smooth',
-      block: 'start',
-    });
-  }, []);
 
   const salonMapRef = useRef<SalonMapHandle>(null);
   const [activeMapSalonId, setActiveMapSalonId] = useState<string | null>(null);
@@ -2898,19 +2876,6 @@ export default function PublicHomePage({
           </div>
         )}
       </div>
-
-      {!mapFullscreen && showDownArrow && (
-        <button
-          type="button"
-          onClick={scrollToMapSection}
-          aria-label="Aller directement à la carte des salons"
-          title="Voir les salons à proximité"
-          className="fixed bottom-24 left-1/2 -translate-x-1/2 z-40 flex flex-col items-center gap-1 rounded-full border border-emerald-400/40 bg-zinc-950/90 px-4 py-2 text-emerald-400 shadow-xl shadow-black/40 backdrop-blur-md transition hover:bg-zinc-900 hover:text-emerald-300 active:scale-95"
-        >
-          <span className="text-[10px] font-semibold tracking-wide">Voir la suite</span>
-          <ChevronDown className="h-6 w-6 animate-bounce" />
-        </button>
-      )}
 
       {!mapFullscreen && (
         <nav className="fixed bottom-0 left-0 right-0 z-40 bg-black border-t border-zinc-800 pb-[env(safe-area-inset-bottom)]">
