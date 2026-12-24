@@ -1,5 +1,5 @@
 // src/App.tsx
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   Scissors, TrendingUp, DollarSign, LogOut,
   Share2, Check, Shield, CalendarCheck, AlertTriangle,
@@ -64,6 +64,61 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
   const [bookingSlug, setBookingSlug] = useState<string | null>(null);
   const [ticketNumber, setTicketNumber] = useState<string | null>(null);
   const [showChangePassword, setShowChangePassword] = useState(false);
+
+  // ✅ Session : état de restauration pour éviter les flashs de déconnexion
+  const [sessionRestored, setSessionRestored] = useState(false);
+
+  // ✅ Restauration de session au démarrage (localStorage → Supabase)
+  //    Garantit que l'utilisateur reste connecté après un rechargement
+  //    ou une mise à jour de code.
+  useEffect(() => {
+    let cancelled = false;
+
+    (async () => {
+      try {
+        // getSession() lit la session depuis localStorage (pas de réseau)
+        // → instantané, pas de flash
+        const { data: { session } } = await supabase.auth.getSession();
+
+        if (cancelled) return;
+
+        if (session?.user) {
+          // Session valide trouvée → on rafraîchit en arrière-plan
+          // (autoRefreshToken s'en charge, mais on force une vérification)
+          supabase.auth.getUser().catch(() => {
+            // Si le token est expiré, on laisse autoRefreshToken gérer
+          });
+        }
+
+        setSessionRestored(true);
+      } catch (err) {
+        console.error('[APP] Erreur restauration session:', err);
+        if (!cancelled) setSessionRestored(true);
+      }
+    })();
+
+    return () => { cancelled = true; };
+  }, []);
+
+  // ✅ Écouter les changements de session (login, logout, refresh token)
+  //    Synchronise l'état dans toute l'app sans rechargement.
+  useEffect(() => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange(
+      (event, session) => {
+        console.log('[APP] Auth event:', event, session?.user?.id || 'no user');
+
+        if (event === 'SIGNED_OUT') {
+          // Déconnexion volontaire → on laisse le parent gérer
+          // (onLogout est appelé par le bouton, pas ici)
+        } else if (event === 'TOKEN_REFRESHED' || event === 'SIGNED_IN') {
+          // Session rafraîchie ou nouvelle connexion → rien à faire,
+          // le parent (ClientApp) met à jour authUser via son propre listener
+        }
+      }
+    );
+
+    return () => subscription.unsubscribe();
+  }, []);
 
   // ✅ Ticket
   useEffect(() => {
@@ -265,7 +320,6 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
       setShowPublicHome(false);
       setShowRenewPage(false);
       if (isAdminUrl) {
-        // On attend le chargement du profil pour savoir si admin
         setCurrentPage('admin');
       } else {
         setCurrentPage('home');
@@ -292,20 +346,19 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
   const handleServiceConfirm = async () => setRefreshTrigger(prev => prev + 1);
   const handleExpenseAdded = () => setRefreshTrigger(prev => prev + 1);
 
-  const navigateToBooking = (slug: string) => {
+  const navigateToBooking = useCallback((slug: string) => {
     setBookingSlug(slug);
     setShowPublicHome(false);
     setCurrentPage('booking');
     setShowRenewPage(false);
-  };
+  }, []);
 
-  const navigateToPage = (page: 'publicHome' | 'home' | 'revenue' | 'expenses' | 'bookings' | 'admin') => {
+  const navigateToPage = useCallback((page: 'publicHome' | 'home' | 'revenue' | 'expenses' | 'bookings' | 'admin') => {
     if (page === 'publicHome') {
       setShowPublicHome(true);
       setBookingSlug(null);
       setCurrentPage('home');
       setShowRenewPage(false);
-      // Si on quitte /admin, on met l'URL à /
       if (isAdminUrl) window.history.pushState({}, '', '/');
       return;
     }
@@ -340,7 +393,7 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
     setBookingSlug(null);
     setShowRenewPage(false);
     setCurrentPage(page);
-  };
+  }, [isAdmin, isBarber, isAuthenticated, authUser, hasActiveSubscription, isAdminUrl, onNavigateToAuth]);
 
   const handleNavigateToLogin = () => onNavigateToAuth('login');
   const handleNavigateToRegister = () => onNavigateToAuth('register');
@@ -391,7 +444,7 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
     );
   }
 
-  // ✅ Si on est sur /admin et non connecté → écran de chargement (le parent gère l'auth)
+  // ✅ Si on est sur /admin et non connecté → écran de chargement
   if (isAdminUrl && !authUser) {
     return (
       <div className="min-h-[100dvh] bg-zinc-950 flex items-center justify-center">
@@ -413,7 +466,9 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
     );
   }
 
-  if (checkingAdmin || !authUser) {
+  // ✅ Attendre la restauration de session avant d'afficher le spinner
+  //    (évite un flash de déconnexion pendant la restauration)
+  if (!sessionRestored || checkingAdmin || !authUser) {
     return (
       <div className="min-h-[100dvh] bg-zinc-950 flex items-center justify-center">
         <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-white" />

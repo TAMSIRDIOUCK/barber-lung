@@ -78,13 +78,14 @@ export function ClientApp() {
   const [authScreen, setAuthScreen] = useState<'login' | 'register' | null>(null);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
 
+  // ✅ Garde-fou : évite que l'effet de restauration initiale soit écrasé
+  //    par un événement SIGNED_OUT transitoire (ex: token expiré pendant
+  //    un refresh en arrière-plan). La session est considérée valide
+  //    tant qu'un refresh n'a pas explicitement échoué.
+  const restorationDoneRef = useRef(false);
+
   // ────────────────────────────────────────────────────────────────
   // initUser : charge le type de compte, puis l'abonnement.
-  // - Sans abonnement actif, l'utilisateur entre quand même dans l'app
-  //   (App.tsx verrouille les pages payantes).
-  // - Si le type de compte n'est pas encore choisi et qu'il n'y a pas
-  //   d'abonnement actif, on envoie vers SubscribePage, qui affiche
-  //   l'écran de choix Salon / Barber.
   // ────────────────────────────────────────────────────────────────
   const initUser = useCallback(async (u: User) => {
     if (initLock.current) return;
@@ -181,7 +182,6 @@ export function ClientApp() {
         plan_price: planPrice,
       });
 
-      // Abonné actif : on entre dans l'app (sans type enregistré = traité comme salon)
       setAppState('app');
     } catch (err) {
       console.error('Erreur initUser:', err);
@@ -230,6 +230,39 @@ export function ClientApp() {
         }
       }
     }, 2000);
+  }, [initUser]);
+
+  // ✅ Restauration initiale de session depuis localStorage
+  //    (getSession ne fait PAS de requête réseau → instantané,
+  //     aucun flash de déconnexion au démarrage)
+  useEffect(() => {
+    let cancelled = false;
+
+    (async () => {
+      try {
+        const { data: { session } } = await supabase.auth.getSession();
+        if (cancelled) return;
+
+        if (session?.user) {
+          // Session trouvée dans localStorage → on entre directement dans l'app
+          await initUser(session.user);
+        } else {
+          // Aucune session → page publique
+          setAppState('publicHome');
+          setIsAuthenticated(false);
+        }
+      } catch (err) {
+        console.error('[CLIENT] Erreur restauration session:', err);
+        if (!cancelled) {
+          setAppState('publicHome');
+          setIsAuthenticated(false);
+        }
+      } finally {
+        if (!cancelled) restorationDoneRef.current = true;
+      }
+    })();
+
+    return () => { cancelled = true; };
   }, [initUser]);
 
   // Vérifier le retour de paiement
@@ -300,32 +333,39 @@ export function ClientApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Écoute de l'état d'authentification
+  // ✅ Écoute des changements de session (SIGNED_IN, SIGNED_OUT, TOKEN_REFRESHED)
   useEffect(() => {
-    let handled = false;
-
     const {
       data: { subscription: authSub },
     } = supabase.auth.onAuthStateChange(async (event, session: Session | null) => {
-      if (event === 'INITIAL_SESSION') {
-        handled = true;
-        if (session?.user) {
+      // Ne pas traiter INITIAL_SESSION ici : la restauration initiale
+      // est déjà gérée par l'effet ci-dessus (getSession).
+      if (event === 'INITIAL_SESSION') return;
+
+      if (event === 'SIGNED_IN' && session?.user) {
+        // Connexion volontaire (formulaire, OAuth) → on charge le profil
+        if (!initLock.current) {
           await initUser(session.user);
-        } else {
-          setAppState('publicHome');
-          setIsAuthenticated(false);
         }
+        return;
       }
 
-      if (event === 'SIGNED_IN') {
-        if (!handled && session?.user) {
-          handled = true;
-          await initUser(session.user);
-        }
+      if (event === 'TOKEN_REFRESHED' && session?.user) {
+        // Le token a été rafraîchi automatiquement → rien à faire,
+        // user et isAuthenticated sont déjà à jour.
+        return;
       }
 
       if (event === 'SIGNED_OUT') {
-        handled = false;
+        // ⚠️ Garde-fou : ignorer un SIGNED_OUT transitoire pendant
+        //    la restauration initiale (peut arriver si le token
+        //    expire pile au démarrage avant le refresh auto).
+        if (!restorationDoneRef.current) {
+          console.warn('[CLIENT] SIGNED_OUT ignoré pendant la restauration');
+          return;
+        }
+
+        // Déconnexion volontaire (bouton) → reset complet
         initLock.current = false;
         setUser(null);
         setActiveSub(null);
@@ -333,6 +373,7 @@ export function ClientApp() {
         setIsAuthenticated(false);
         setAppState('publicHome');
         setAuthScreen(null);
+        return;
       }
     });
 
@@ -374,9 +415,6 @@ export function ClientApp() {
 
   // ────────────────────────────────────────────────────────────────
   // Navigation depuis la page publique ET la page d'abonnement.
-  // - "history" : accessible à tous
-  // - Barber : jamais Revenus / Dépenses
-  // - Pages payantes sans abonnement actif -> page d'abonnement
   // ────────────────────────────────────────────────────────────────
   const handleNavigateToPage = useCallback((page: 'publicHome' | 'home' | 'revenue' | 'expenses' | 'bookings' | 'history') => {
     if (page === 'publicHome') {
