@@ -82,13 +82,21 @@ function isBarberWorkingOnDate(
   return !!(hours && !hours.closed);
 }
 
-// ✅ Validation stricte : numéro Orange Sénégal uniquement (77 ou 78)
-function isAllowedOrangeNumber(raw: string): boolean {
+// ✅ Validation assouplie : accepte tous les numéros sénégalais (9 chiffres) et internationaux (+XXX...)
+function isValidPhoneNumber(raw: string): boolean {
   const digits = raw.replace(/\D/g, '');
-  let local = digits;
-  if (local.startsWith('221') && local.length === 12) local = local.slice(3);
-  if (local.startsWith('0') && local.length === 10) local = local.slice(1);
-  return /^(77|78)\d{7}$/.test(local);
+  if (!digits) return false;
+
+  // Numéro Sénégal local : 9 chiffres (70/75/76/77/78...)
+  if (digits.length === 9) return true;
+
+  // Numéro Sénégal avec indicatif : 221 + 9 chiffres = 12 chiffres
+  if (digits.startsWith('221') && digits.length === 12) return true;
+
+  // Numéro international : 10 à 15 chiffres (norme E.164)
+  if (digits.length >= 10 && digits.length <= 15) return true;
+
+  return false;
 }
 
 const POLL_MS = 15000;
@@ -449,8 +457,8 @@ export function BookingPage({ slug }: BookingPageProps) {
     if (!form.client_name?.trim()) e.client_name = 'Requis';
     if (!form.client_phone?.trim()) {
       e.client_phone = 'Requis';
-    } else if (!isAllowedOrangeNumber(form.client_phone)) {
-      e.client_phone = 'Numéro Orange uniquement (commençant par 77 ou 78)';
+    } else if (!isValidPhoneNumber(form.client_phone)) {
+      e.client_phone = 'Numéro de téléphone invalide';
     }
     if (!form.eventService) e.eventService = 'Choisissez un service';
     if (!form.barberId && barbers.length > 0) e.barberId = 'Choisissez un coiffeur';
@@ -486,8 +494,8 @@ export function BookingPage({ slug }: BookingPageProps) {
     if (!form.paymentMethod) { setSubmitError('Choisissez un moyen de paiement'); return; }
     if (!settings || !form.eventService) return;
 
-    if (!isAllowedOrangeNumber(form.client_phone)) {
-      setSubmitError('❌ Numéro Orange uniquement (commençant par 77 ou 78).');
+    if (!isValidPhoneNumber(form.client_phone)) {
+      setSubmitError('❌ Numéro de téléphone invalide.');
       setStep('form');
       return;
     }
@@ -964,7 +972,7 @@ export function BookingPage({ slug }: BookingPageProps) {
                 {errors.client_name && <p className="text-red-400 text-xs">{errors.client_name}</p>}
                 <input
                   type="tel"
-                  placeholder="Téléphone Orange (ex: 77 000 00 00 ou 78...)"
+                  placeholder="Téléphone (ex: 77 000 00 00, 70..., 76...)"
                   value={form.client_phone}
                   onChange={(e) => {
                     setForm(prev => ({ ...prev, client_phone: e.target.value }));
@@ -976,7 +984,7 @@ export function BookingPage({ slug }: BookingPageProps) {
                 />
                 {errors.client_phone && <p className="text-red-400 text-xs">{errors.client_phone}</p>}
                 <p className="text-zinc-500 text-[11px]">
-                  ⚠️ Réservations temporairement limitées aux numéros <strong>Orange Sénégal (77 / 78)</strong>.
+                  Tous les numéros sont acceptés (77, 78, 70, 75, 76, etc.).
                 </p>
                 <textarea
                   placeholder="Note (optionnel)"
