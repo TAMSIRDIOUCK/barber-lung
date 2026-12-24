@@ -156,20 +156,19 @@ async function deleteExpiredStories() {
   } catch {}
 }
 
-async function recordView(
-  targetType: 'portfolio' | 'story',
-  targetId: string,
-  profileId: string | null,
-  deviceId: string | null,
-  isOwner: boolean = false
+// ✅ Enregistre une vue réelle dans la table `views` (1 seule par user/device)
+async function recordPostView(
+  postId: string,
+  userId: string | null
 ): Promise<boolean> {
-  if (isOwner) return false;
-
   try {
-    const payload: any = { target_type: targetType, target_id: targetId };
-
-    if (profileId) {
-      payload.profile_id = profileId;
+    const deviceId = getDeviceId();
+    const payload: any = {
+      target_type: 'portfolio',
+      target_id: postId,
+    };
+    if (userId) {
+      payload.profile_id = userId;
       payload.device_id = null;
     } else {
       payload.profile_id = null;
@@ -183,20 +182,30 @@ async function recordView(
         ignoreDuplicates: true,
       });
 
-    if (error && error.code !== '23505') return false;
+    if (error && error.code !== '23505') {
+      console.error('Erreur recordPostView:', error);
+      return false;
+    }
     return true;
-  } catch {
+  } catch (e) {
+    console.error('Exception recordPostView:', e);
     return false;
   }
 }
 
-async function fetchViewCount(targetType: 'portfolio' | 'story', targetId: string): Promise<number> {
+// ✅ Récupère le vrai nombre de vues depuis `views`
+async function fetchRealViewCount(postId: string): Promise<number> {
   try {
-    const { count } = await supabase
+    const { count, error } = await supabase
       .from('views')
       .select('*', { count: 'exact', head: true })
-      .eq('target_type', targetType)
-      .eq('target_id', targetId);
+      .eq('target_type', 'portfolio')
+      .eq('target_id', postId);
+
+    if (error) {
+      console.warn('Erreur fetchRealViewCount:', error);
+      return 0;
+    }
     return count || 0;
   } catch {
     return 0;
@@ -327,7 +336,7 @@ function StoryViewer({
     if (!currentStory?.id) return;
     if (viewRegisteredRef.current.has(currentStory.id)) return;
     viewRegisteredRef.current.add(currentStory.id);
-    recordView('story', currentStory.id, userId || null, getDeviceId(), true).catch(() => {});
+    recordPostView(currentStory.id, userId || null).catch(() => {});
   }, [index, stories, userId]);
 
   useEffect(() => {
@@ -562,7 +571,7 @@ function StoryViewer({
 }
 
 // ═══════════════════════════════════════════════════════════════════
-// 🔥 PORTFOLIO FEED VIEWER
+// 🔥 PORTFOLIO FEED VIEWER (vues réelles)
 // ═══════════════════════════════════════════════════════════════════
 function PortfolioFeedViewer({
   posts,
@@ -594,7 +603,7 @@ function PortfolioFeedViewer({
 
   const feedRef = useRef<HTMLDivElement>(null);
   const videoRefs = useRef<Record<string, HTMLVideoElement | null>>({});
-  const viewRegisteredRef = useRef<Set<string>>(new Set());
+  const viewedPostsRef = useRef<Set<string>>(new Set());
 
   const currentPost = posts[currentIndex];
 
@@ -665,17 +674,19 @@ function PortfolioFeedViewer({
     });
   }, [currentIndex, feedSoundOn, posts]);
 
+  // ✅ Enregistrer une vue réelle quand un post devient actif
   useEffect(() => {
     if (!currentPost?.id) return;
-    if (viewRegisteredRef.current.has(currentPost.id)) return;
-    viewRegisteredRef.current.add(currentPost.id);
+    if (viewedPostsRef.current.has(currentPost.id)) return;
+    viewedPostsRef.current.add(currentPost.id);
 
-    recordView('portfolio', currentPost.id, profile?.id || null, getDeviceId(), true)
-      .then(async () => {
-        const realViewCount = await fetchViewCount('portfolio', currentPost.id);
-        onPostUpdated(currentPost.id, { view_count: realViewCount });
-      })
-      .catch(() => {});
+    (async () => {
+      const recorded = await recordPostView(currentPost.id, profile?.id || null);
+      if (recorded) {
+        const realCount = await fetchRealViewCount(currentPost.id);
+        onPostUpdated(currentPost.id, { view_count: realCount });
+      }
+    })();
   }, [currentPost?.id, profile?.id, onPostUpdated]);
 
   const loadComments = useCallback(async (postId: string) => {
@@ -1430,9 +1441,9 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
 
       const postIds = (data || []).map((p: any) => p.id);
 
-      let likesCountMap: Record<string, number> = {};
-      let viewsCountMap: Record<string, number> = {};
-      let commentsCountMap: Record<string, number> = {};
+      const likesCountMap: Record<string, number> = {};
+      const viewsCountMap: Record<string, number> = {};
+      const commentsCountMap: Record<string, number> = {};
 
       if (postIds.length > 0) {
         const { data: likesData } = await supabase
@@ -1447,6 +1458,7 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
           });
         }
 
+        // ✅ Vues réelles depuis la table `views`
         const { data: viewsData } = await supabase
           .from('views')
           .select('target_id')
@@ -1474,13 +1486,12 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
       const postsWithCounts = (data || []).map((p: any) => ({
         ...p,
         like_count: likesCountMap[p.id] ?? 0,
-        view_count: viewsCountMap[p.id] ?? 0,
+        view_count: viewsCountMap[p.id] ?? 0, // ✅ Vues réelles uniquement
         comment_count: commentsCountMap[p.id] ?? 0,
       }));
 
       setPortfolioPosts(postsWithCounts);
 
-      // ✅ Réinitialiser : photos complètement masquées
       setPhotosRevealed(false);
       setPortfolioManagerPhotosRevealed(false);
 
@@ -2219,6 +2230,12 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
                     <Heart className="w-2 h-2 fill-white" />
                     {post.like_count || 0}
                   </div>
+
+                  {/* ✅ Vues réelles */}
+                  <div className="absolute bottom-0.5 right-1 flex items-center gap-0.5 text-white text-[8px] drop-shadow">
+                    <Eye className="w-2 h-2" />
+                    {post.view_count || 0}
+                  </div>
                 </button>
               );
             })}
@@ -2276,6 +2293,11 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
                       <div className="absolute bottom-0.5 left-1 flex items-center gap-0.5 text-white text-[8px] drop-shadow">
                         <Heart className="w-2 h-2 fill-white" />
                         {post.like_count || 0}
+                      </div>
+                      {/* ✅ Vues réelles */}
+                      <div className="absolute bottom-0.5 right-1 flex items-center gap-0.5 text-white text-[8px] drop-shadow">
+                        <Eye className="w-2 h-2" />
+                        {post.view_count || 0}
                       </div>
                     </button>
                   );
@@ -2405,6 +2427,10 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
                             <Play className="w-3.5 h-3.5 fill-white text-white ml-0.5" />
                           </div>
                         </div>
+                        <div className="absolute bottom-1 left-1 flex items-center gap-0.5 text-white text-[9px] drop-shadow">
+                          <Eye className="w-2.5 h-2.5" />
+                          {post.view_count || 0}
+                        </div>
                         <button
                           onClick={() => setPortfolioDeleteConfirm(post.id)}
                           className="absolute top-1 right-1 bg-red-500 rounded-full p-1 z-10"
@@ -2456,6 +2482,10 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
                     {portfolioPosts.filter(p => p.media_type !== 'video').map((post) => (
                       <div key={post.id} className="relative aspect-square bg-zinc-800 rounded-lg overflow-hidden">
                         <img src={post.image_url} alt="" className="w-full h-full object-cover" />
+                        <div className="absolute bottom-1 left-1 flex items-center gap-0.5 text-white text-[9px] drop-shadow">
+                          <Eye className="w-2.5 h-2.5" />
+                          {post.view_count || 0}
+                        </div>
                         <button
                           onClick={() => setPortfolioDeleteConfirm(post.id)}
                           className="absolute top-1 right-1 bg-red-500 rounded-full p-1 z-10"

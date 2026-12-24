@@ -80,6 +80,62 @@ function isSalonComplete(salon: any, posts: PortfolioPost[]): boolean {
   return hasAvatar && hasLocation && hasPost;
 }
 
+// ✅ Enregistre une vue réelle dans la table `views` (1 seule par user/device)
+async function recordPostView(
+  postId: string,
+  userId: string | null
+): Promise<boolean> {
+  try {
+    const deviceId = getDeviceId();
+    const payload: any = {
+      target_type: 'portfolio',
+      target_id: postId,
+    };
+    if (userId) {
+      payload.profile_id = userId;
+      payload.device_id = null;
+    } else {
+      payload.profile_id = null;
+      payload.device_id = deviceId;
+    }
+
+    const { error } = await supabase
+      .from('views')
+      .upsert(payload, {
+        onConflict: 'target_type,target_id,profile_id,device_id',
+        ignoreDuplicates: true,
+      });
+
+    if (error && error.code !== '23505') {
+      console.error('Erreur recordPostView:', error);
+      return false;
+    }
+    return true;
+  } catch (e) {
+    console.error('Exception recordPostView:', e);
+    return false;
+  }
+}
+
+// ✅ Récupère le vrai nombre de vues depuis `views`
+async function fetchRealViewCount(postId: string): Promise<number> {
+  try {
+    const { count, error } = await supabase
+      .from('views')
+      .select('*', { count: 'exact', head: true })
+      .eq('target_type', 'portfolio')
+      .eq('target_id', postId);
+
+    if (error) {
+      console.warn('Erreur fetchRealViewCount:', error);
+      return 0;
+    }
+    return count || 0;
+  } catch {
+    return 0;
+  }
+}
+
 // ✅ Capture d'une frame vidéo → dataURL (poster)
 async function captureVideoThumbnail(url: string): Promise<string | null> {
   return new Promise((resolve) => {
@@ -243,6 +299,9 @@ export function SalonPublicProfile({
   // ✅ Miniatures des vidéos (poster)
   const [videoThumbnails, setVideoThumbnails] = useState<Record<string, string>>({});
   const thumbJobsRef = useRef<Set<string>>(new Set());
+
+  // ✅ Suivi des vues déjà comptées dans cette session (évite le double comptage)
+  const viewedPostsRef = useRef<Set<string>>(new Set());
 
   const mapRef = useRef<any>(null);
   const feedRef = useRef<HTMLDivElement>(null);
@@ -414,8 +473,10 @@ export function SalonPublicProfile({
         const postIds = (postsData || []).map((p: any) => p.id);
         const likesCountMap: Record<string, number> = {};
         const commentsCountMap: Record<string, number> = {};
+        const viewsCountMap: Record<string, number> = {};
 
         if (postIds.length > 0) {
+          // ✅ Likes réels
           const { data: likesData } = await supabase
             .from('likes')
             .select('target_id')
@@ -428,6 +489,7 @@ export function SalonPublicProfile({
             });
           }
 
+          // ✅ Commentaires réels
           const { data: commentsData } = await supabase
             .from('portfolio_comments')
             .select('post_id')
@@ -438,12 +500,28 @@ export function SalonPublicProfile({
               commentsCountMap[c.post_id] = (commentsCountMap[c.post_id] || 0) + 1;
             });
           }
+
+          // ✅ VUES RÉELLES depuis la table `views`
+          const { data: viewsData, error: viewsError } = await supabase
+            .from('views')
+            .select('target_id')
+            .eq('target_type', 'portfolio')
+            .in('target_id', postIds);
+
+          if (viewsError) {
+            console.warn('⚠️ Erreur comptage vues:', viewsError);
+          } else if (viewsData) {
+            viewsData.forEach((v: any) => {
+              viewsCountMap[v.target_id] = (viewsCountMap[v.target_id] || 0) + 1;
+            });
+          }
         }
 
         const postsWithRealCounts = (postsData || []).map((p: any) => ({
           ...p,
           like_count: likesCountMap[p.id] ?? (p.like_count || 0),
           comment_count: commentsCountMap[p.id] ?? (p.comment_count || 0),
+          view_count: viewsCountMap[p.id] ?? 0, // ✅ Vues réelles uniquement
         }));
 
         const complete = isSalonComplete(enrichedSalon, postsWithRealCounts);
@@ -552,6 +630,33 @@ export function SalonPublicProfile({
 
     return () => cancelAnimationFrame(raf1);
   }, [feedIndex, hidden]);
+
+  // ═══════════════════════════════════════════════════════
+  // ✅ ENREGISTRER UNE VUE RÉELLE QUAND ON AFFICHE UN POST DANS LE FEED
+  // ═══════════════════════════════════════════════════════
+  useEffect(() => {
+    if (hidden) return;
+    if (feedIndex === null) return;
+
+    const post = posts[feedIndex];
+    if (!post?.id) return;
+
+    // Ne compter qu'une seule fois par session
+    if (viewedPostsRef.current.has(post.id)) return;
+    viewedPostsRef.current.add(post.id);
+
+    (async () => {
+      const recorded = await recordPostView(post.id, currentUserId || null);
+      if (recorded) {
+        const realCount = await fetchRealViewCount(post.id);
+        setPosts(prev =>
+          prev.map(p =>
+            p.id === post.id ? { ...p, view_count: realCount } : p
+          )
+        );
+      }
+    })();
+  }, [feedIndex, posts, currentUserId, hidden]);
 
   const loadUserLikes = useCallback(async () => {
     try {
@@ -1870,7 +1975,6 @@ export function SalonPublicProfile({
                         onClick={() => openFeedAtPost(post.id)}
                         className="relative aspect-[9/16] bg-zinc-900 group overflow-hidden"
                       >
-                        {/* ✅ Couverture vidéo : poster si dispo, sinon fallback noir + icône */}
                         {poster ? (
                           <img
                             src={poster}
@@ -1884,20 +1988,17 @@ export function SalonPublicProfile({
                           </div>
                         )}
 
-                        {/* Badge Play */}
                         <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
                           <div className="w-10 h-10 rounded-full bg-black/50 backdrop-blur-sm flex items-center justify-center">
                             <Play className="w-5 h-5 fill-white text-white ml-0.5" />
                           </div>
                         </div>
 
-                        {/* Compteur vues */}
                         <div className="absolute bottom-1.5 left-1.5 flex items-center gap-1 text-white text-xs font-semibold drop-shadow-lg">
                           <Eye className="w-3.5 h-3.5" />
                           {post.view_count || 0}
                         </div>
 
-                        {/* Compteur likes */}
                         {post.like_count > 0 && (
                           <div className="absolute bottom-1.5 right-1.5 flex items-center gap-1 text-white text-xs font-semibold drop-shadow-lg">
                             <Heart className="w-3.5 h-3.5 fill-white" />
