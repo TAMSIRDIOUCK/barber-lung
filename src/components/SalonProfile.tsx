@@ -2406,7 +2406,9 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
   const photos = portfolioPosts.filter((p) => p.media_type !== 'video');
   const videos = portfolioPosts.filter((p) => p.media_type === 'video');
 
-  // 🔥 Anneau dégradé rouge/rose/violet/bleu façon Instagram
+  const hasActiveStory = stories.length > 0;
+
+  // 🔥 Anneau dégradé style Instagram
   const storyRingStyle: React.CSSProperties = {
     background:
       'conic-gradient(from 180deg at 50% 50%, #feda75 0deg, #fa7e1e 60deg, #d62976 120deg, #962fbf 200deg, #4f5bd5 280deg, #feda75 360deg)',
@@ -2417,25 +2419,58 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
       translate="no"
       className="bg-zinc-900 border border-zinc-700 rounded-2xl overflow-hidden mb-4"
     >
-      {/* En-tête */}
+      {/* ═══ En-tête avec UN SEUL cercle avatar (cliquable pour story) ═══ */}
       <div className="flex items-center gap-3 p-3">
         <div className="relative flex-shrink-0">
-          <div className="w-14 h-14 rounded-full overflow-hidden bg-zinc-800 border-2 border-zinc-700">
-            {profile.avatar_url ? (
-              <img src={profile.avatar_url} alt="" className="w-full h-full object-cover" />
-            ) : (
-              <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-purple-500 to-pink-500">
-                <span className="text-white text-xl font-bold">
-                  {(profile.salon_name || profile.full_name || 'S')[0].toUpperCase()}
-                </span>
-              </div>
-            )}
-          </div>
+          {/* Cercle dégradé uniquement si story active */}
           <button
-            onClick={() => setIsEditing(true)}
-            className="absolute bottom-0 right-0 bg-emerald-500 rounded-full p-1 border-2 border-zinc-900"
+            onClick={() => {
+              if (hasActiveStory) openStoryViewer(0);
+            }}
+            disabled={!hasActiveStory}
+            className="block active:scale-95 transition disabled:cursor-default"
+            aria-label={hasActiveStory ? 'Voir la story' : 'Avatar du salon'}
           >
-            <Camera className="w-3 h-3 text-white" />
+            <div
+              className="w-[60px] h-[60px] rounded-full p-[2.5px]"
+              style={hasActiveStory ? storyRingStyle : { background: 'transparent' }}
+            >
+              <div className="w-full h-full rounded-full bg-zinc-900 p-[2px]">
+                <div className="w-full h-full rounded-full overflow-hidden bg-zinc-800 border-2 border-zinc-700">
+                  {profile.avatar_url ? (
+                    <img
+                      src={profile.avatar_url}
+                      alt=""
+                      className="w-full h-full object-cover"
+                      draggable={false}
+                    />
+                  ) : (
+                    <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-purple-500 to-pink-500">
+                      <span className="text-white text-xl font-bold">
+                        {(profile.salon_name || profile.full_name || 'S')[0].toUpperCase()}
+                      </span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </button>
+
+          {/* Bouton "+" pour ajouter une story */}
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              openGallery();
+            }}
+            disabled={uploadingStories}
+            className="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full bg-emerald-500 border-2 border-zinc-900 flex items-center justify-center active:scale-90 transition disabled:opacity-50"
+            aria-label="Ajouter une story"
+          >
+            {uploadingStories ? (
+              <Loader2 className="w-2.5 h-2.5 text-white animate-spin" />
+            ) : (
+              <Plus className="w-3 h-3 text-white" />
+            )}
           </button>
         </div>
 
@@ -2462,72 +2497,6 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
           >
             <Edit2 className="w-4 h-4" />
           </button>
-        </div>
-      </div>
-
-      {/* ═══ 🔥 STORIES : cercle dégradé + bouton "+" à côté ═══ */}
-      <div className="px-3 pb-3">
-        <div className="flex items-center gap-3 overflow-x-auto pb-1 scrollbar-none">
-          {/* Bouton + Ajouter */}
-          <button
-            onClick={openGallery}
-            disabled={uploadingStories}
-            className="relative flex-shrink-0 active:scale-95 transition disabled:opacity-50"
-            aria-label="Ajouter une story"
-          >
-            <div className="w-16 h-16 rounded-full border-2 border-zinc-700 bg-zinc-800 flex items-center justify-center">
-              <Plus className="w-6 h-6 text-white" />
-            </div>
-            <div className="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full bg-emerald-500 border-2 border-zinc-900 flex items-center justify-center">
-              <Plus className="w-3 h-3 text-white" />
-            </div>
-          </button>
-
-          {/* Cercles stories */}
-          {stories.map((story, i) => {
-            const isVideoStory =
-              story.media_type === 'video' ||
-              story.image_url.match(/\.(mp4|webm|mov|avi)$/i);
-            const poster = videoThumbnails[`story:${story.id}`];
-            const thumbSrc = isVideoStory ? poster : story.image_url;
-
-            return (
-              <button
-                key={story.id}
-                onClick={() => openStoryViewer(i)}
-                className="relative flex-shrink-0 active:scale-95 transition"
-                aria-label="Voir la story"
-              >
-                <div
-                  className="w-16 h-16 rounded-full p-[2.5px]"
-                  style={storyRingStyle}
-                >
-                  <div className="w-full h-full rounded-full bg-zinc-900 p-[2px]">
-                    <div className="w-full h-full rounded-full overflow-hidden bg-zinc-800">
-                      {thumbSrc ? (
-                        <img
-                          src={thumbSrc}
-                          alt=""
-                          className="w-full h-full object-cover"
-                          draggable={false}
-                        />
-                      ) : (
-                        <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-zinc-800 to-zinc-900">
-                          <Play className="w-6 h-6 text-white/70 fill-white/70" />
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  {isVideoStory && (
-                    <div className="absolute bottom-1 right-1 w-5 h-5 rounded-full bg-black/70 border border-white/30 flex items-center justify-center">
-                      <Play className="w-2.5 h-2.5 fill-white text-white ml-[1px]" />
-                    </div>
-                  )}
-                </div>
-              </button>
-            );
-          })}
         </div>
       </div>
 
