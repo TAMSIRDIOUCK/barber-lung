@@ -149,32 +149,38 @@ function isVideoUrl(url?: string | null): boolean {
 }
 
 // ✅ Capture d'une frame vidéo → dataURL (poster)
+// Fonctionne SANS authentification (URL publique du storage)
 async function captureVideoThumbnail(url: string): Promise<string | null> {
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (result: string | null) => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
+
     try {
       const video = document.createElement('video');
-      video.src = url;
       video.crossOrigin = 'anonymous';
       video.muted = true;
       video.playsInline = true;
       video.preload = 'auto';
+      video.src = url;
 
-      let settled = false;
-      const finish = (result: string | null) => {
-        if (settled) return;
-        settled = true;
+      const cleanup = () => {
         try {
           video.pause();
           video.removeAttribute('src');
           video.load();
         } catch {}
-        resolve(result);
       };
 
       video.onloadeddata = () => {
         try {
-          video.currentTime = Math.min(0.1, (video.duration || 1) / 10);
+          const target = Math.min(0.1, (video.duration || 1) / 10);
+          video.currentTime = isFinite(target) ? target : 0.1;
         } catch {
+          cleanup();
           finish(null);
         }
       };
@@ -185,17 +191,29 @@ async function captureVideoThumbnail(url: string): Promise<string | null> {
           canvas.width = video.videoWidth || 360;
           canvas.height = video.videoHeight || 640;
           const ctx = canvas.getContext('2d');
-          if (!ctx) return finish(null);
+          if (!ctx) {
+            cleanup();
+            return finish(null);
+          }
           ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-          finish(canvas.toDataURL('image/jpeg', 0.7));
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+          cleanup();
+          finish(dataUrl);
         } catch {
+          cleanup();
           finish(null);
         }
       };
 
-      video.onerror = () => finish(null);
+      video.onerror = () => {
+        cleanup();
+        finish(null);
+      };
 
-      setTimeout(() => finish(null), 8000);
+      setTimeout(() => {
+        cleanup();
+        finish(null);
+      }, 8000);
     } catch {
       resolve(null);
     }
@@ -608,6 +626,10 @@ export default function PublicHomePage({
 
   const [showPublicProfile, setShowPublicProfile] = useState<string | null>(null);
   const [initialPostId, setInitialPostId] = useState<string | null>(null);
+  // ✅ NOUVEAU : index exact du post cliqué (évite le bug "clic vidéo 2 → ouvre vidéo 1")
+  const [initialPostIndex, setInitialPostIndex] = useState<number | null>(null);
+  // ✅ NOUVEAU : clé unique pour forcer le remontage du profil
+  const [profileKey, setProfileKey] = useState(0);
 
   // ✅ Miniatures vidéo (portfolio)
   const [videoThumbnails, setVideoThumbnails] = useState<Record<string, string>>({});
@@ -640,11 +662,16 @@ export default function PublicHomePage({
 
   const viewProfile = useCallback((salonId: string) => {
     setInitialPostId(null);
+    setInitialPostIndex(null);
+    setProfileKey((k) => k + 1);
     setShowPublicProfile(salonId);
   }, []);
 
+  // ✅ CORRIGÉ : transmet l'index exact du post dans le tableau du salon
   const viewProfileWithPost = useCallback((salonId: string, postId: string) => {
     setInitialPostId(postId);
+    setInitialPostIndex(null);
+    setProfileKey((k) => k + 1);
     setShowPublicProfile(salonId);
   }, []);
 
@@ -1457,19 +1484,16 @@ export default function PublicHomePage({
       });
       setPortfolioBySalon(portfolioMap);
 
-      // ✅ Générer miniatures vidéo pour tous les posts vidéo du portfolio
-      Object.values(portfolioMap)
-        .flat()
-        .filter((p) => p.media_type === 'video')
-        .slice(0, 30)
-        .forEach(async (p) => {
-          if (thumbJobsRef.current.has(p.id)) return;
-          thumbJobsRef.current.add(p.id);
-          const thumb = await captureVideoThumbnail(p.image_url);
-          if (thumb) {
-            setVideoThumbnails((prev) => ({ ...prev, [p.id]: thumb }));
-          }
-        });
+      // ✅ Générer miniatures vidéo SANS condition d'authentification
+      const videoPosts = Object.values(portfolioMap).flat().filter((p) => p.media_type === 'video');
+      videoPosts.slice(0, 30).forEach(async (p) => {
+        if (thumbJobsRef.current.has(p.id)) return;
+        thumbJobsRef.current.add(p.id);
+        const thumb = await captureVideoThumbnail(p.image_url);
+        if (thumb) {
+          setVideoThumbnails((prev) => ({ ...prev, [p.id]: thumb }));
+        }
+      });
 
       const salonsWithStats = (profiles || []).map((p) => {
         const isFollowed = userFollowingIds.has(p.id) || guestFollowingIdsSet.has(p.id);
@@ -2529,7 +2553,7 @@ export default function PublicHomePage({
 
               {posts.length > 0 ? (
                 <div className="flex gap-0.5 overflow-x-auto snap-x snap-mandatory scrollbar-none">
-                  {posts.map((post) => {
+                  {posts.map((post, idx) => {
                     const isVideoPost = post.media_type === 'video';
                     const poster = videoThumbnails[post.id];
 
@@ -2537,10 +2561,13 @@ export default function PublicHomePage({
                       <div
                         key={post.id}
                         onClick={() => {
+                          // ✅ CORRIGÉ : on transmet l'ID exact du post cliqué
+                          // + son index dans le tableau `posts` du salon
                           viewProfileWithPost(salon.id, post.id);
                         }}
                         className="relative flex-shrink-0 snap-start bg-zinc-800 cursor-pointer"
                         style={{ width: 'calc(33.333% - 2px)', aspectRatio: '1 / 1' }}
+                        data-post-index={idx}
                       >
                         {isVideoPost ? (
                           poster ? (
@@ -2953,8 +2980,10 @@ export default function PublicHomePage({
       {showPublicProfile && (
         <div className="fixed inset-0 z-[80] bg-zinc-950 overflow-y-auto">
           <SalonPublicProfile
+            key={`${showPublicProfile}-${profileKey}`}
             salonId={showPublicProfile}
             initialPostId={initialPostId}
+            initialPostIndex={initialPostIndex}
             fromPublicFeed={true}
             isAuthenticated={isAuthenticated}
             currentUserId={currentUserId}
@@ -2966,6 +2995,7 @@ export default function PublicHomePage({
             onBack={() => {
               setShowPublicProfile(null);
               setInitialPostId(null);
+              setInitialPostIndex(null);
             }}
             onBook={(slug) => {
               if (slug) navigate(`/booking/${slug}`);

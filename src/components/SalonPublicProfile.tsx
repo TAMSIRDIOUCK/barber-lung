@@ -1,3 +1,4 @@
+
 // src/components/SalonPublicProfile.tsx
 import { useState, useEffect, useCallback, useRef } from 'react';
 import {
@@ -49,6 +50,7 @@ interface Story {
 interface SalonPublicProfileProps {
   salonId: string;
   initialPostId?: string | null;
+  initialPostIndex?: number | null;
   fromPublicFeed?: boolean;
   isAuthenticated?: boolean;
   currentUserId?: string | null;
@@ -158,6 +160,7 @@ function TikTokVideo({
 export function SalonPublicProfile({
   salonId,
   initialPostId = null,
+  initialPostIndex = null,
   fromPublicFeed = false,
   isAuthenticated = false,
   currentUserId = null,
@@ -504,7 +507,25 @@ export function SalonPublicProfile({
   // ═══════════════════════════════════════════════════════
   useEffect(() => {
     if (hidden) return;
-    if (!initialPostId || posts.length === 0) return;
+    if (posts.length === 0) return;
+
+    // 1. PRIORITÉ : index transmis par le feed public.
+    if (
+      initialPostIndex !== null &&
+      initialPostIndex !== undefined &&
+      Number.isInteger(initialPostIndex) &&
+      initialPostIndex >= 0 &&
+      initialPostIndex < posts.length
+    ) {
+      if (feedIndex !== initialPostIndex) {
+        savedScrollYRef.current = window.scrollY;
+        setFeedIndex(initialPostIndex);
+      }
+      return;
+    }
+
+    // 2. SOLUTION DE SECOURS : recherche par identifiant.
+    if (!initialPostId) return;
 
     const index = posts.findIndex((p) => p.id === initialPostId);
     if (index < 0) return;
@@ -513,7 +534,7 @@ export function SalonPublicProfile({
       savedScrollYRef.current = window.scrollY;
       setFeedIndex(index);
     }
-  }, [initialPostId, posts, hidden]);
+  }, [initialPostId, initialPostIndex, posts, hidden]);
 
   // ═══════════════════════════════════════════════════════
   // SCROLLER VERS LE POST CIBLÉ
