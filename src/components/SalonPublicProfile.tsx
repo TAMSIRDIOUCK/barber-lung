@@ -127,7 +127,9 @@ function TikTokVideo({
       }
     } else {
       v.pause();
-      try { v.currentTime = 0; } catch {}
+      try {
+        v.currentTime = 0;
+      } catch {}
       v.muted = true;
     }
   }, [active, soundOn, onSoundChange]);
@@ -1208,15 +1210,15 @@ export function SalonPublicProfile({
   const reelsPosts = posts.filter((p) => p.media_type === 'video');
 
   // ═══════════════════════════════════════════════════════════
-  // 🗺️ CARTE ITINÉRAIRE
+  // 🗺️ CARTE ITINÉRAIRE (conteneur isolé, ne couvre pas le profil)
   // ═══════════════════════════════════════════════════════════
   if (showRouteMap) {
     return (
       <div
         translate="no"
-        className="fixed inset-0 z-[200] bg-zinc-950 flex flex-col"
+        className="fixed inset-0 z-[200] bg-zinc-950 flex flex-col overflow-hidden"
       >
-        <header className="bg-black/95 backdrop-blur-md border-b border-zinc-800 flex items-center gap-3 px-4 h-14 flex-shrink-0">
+        <header className="bg-black/95 backdrop-blur-md border-b border-zinc-800 flex items-center gap-3 px-4 h-14 flex-shrink-0 z-10">
           <button
             onClick={closeRouteMap}
             className="p-1 text-white hover:opacity-80"
@@ -1229,8 +1231,8 @@ export function SalonPublicProfile({
           </div>
         </header>
 
-        <div className="flex-1 relative min-h-0">
-          <div className="absolute inset-0">
+        <div className="flex-1 relative min-h-0 overflow-hidden">
+          <div className="absolute inset-0 z-0">
             <SalonMapView
               ref={mapRef}
               salons={[
@@ -1275,8 +1277,8 @@ export function SalonPublicProfile({
           )}
 
           {routeInfo && !routeLoading && (
-            <div className="absolute bottom-0 left-0 right-0 bg-gradient-to-t from-black via-black/95 to-transparent pt-10 pb-4 px-4">
-              <div className="bg-zinc-900/95 backdrop-blur-md border border-zinc-700 rounded-2xl p-4 shadow-2xl">
+            <div className="absolute bottom-0 left-0 right-0 z-10 bg-gradient-to-t from-black via-black/95 to-transparent pt-10 pb-4 px-4 pointer-events-none">
+              <div className="bg-zinc-900/95 backdrop-blur-md border border-zinc-700 rounded-2xl p-4 shadow-2xl pointer-events-auto">
                 <div className="flex items-center gap-3">
                   <div className="w-12 h-12 rounded-full bg-zinc-800 overflow-hidden flex-shrink-0 border-2 border-emerald-400">
                     {salon.avatar_url ? (
@@ -1345,7 +1347,7 @@ export function SalonPublicProfile({
   }
 
   // ═══════════════════════════════════════════════════════════
-  // 🎬 MODE FEED (TikTok style)
+  // 🎬 MODE FEED (TikTok style — photos ET vidéos)
   // ═══════════════════════════════════════════════════════════
   if (feedIndex !== null) {
     return (
@@ -2043,7 +2045,7 @@ export function SalonPublicProfile({
                         )}
                       </div>
 
-                      {/* ✅ Vues réelles en bas à droite — comme sur les vidéos */}
+                      {/* ✅ Vues réelles en bas à droite */}
                       <div className="absolute bottom-1.5 right-1.5 flex items-center gap-1 text-white text-xs font-semibold drop-shadow-lg">
                         <Eye className="w-3.5 h-3.5" />
                         {post.view_count || 0}
@@ -2107,17 +2109,27 @@ export function SalonPublicProfile({
                           </div>
                         </div>
 
-                        <div className="absolute bottom-1.5 left-1.5 flex items-center gap-1 text-white text-xs font-semibold drop-shadow-lg">
+                        {/* ✅ Likes + commentaires en bas à gauche */}
+                        <div className="absolute bottom-1.5 left-1.5 flex items-center gap-2 text-white text-xs font-semibold drop-shadow-lg">
+                          {post.like_count > 0 && (
+                            <span className="flex items-center gap-1">
+                              <Heart className="w-3.5 h-3.5 fill-white" />
+                              {post.like_count}
+                            </span>
+                          )}
+                          {(post.comment_count || 0) > 0 && (
+                            <span className="flex items-center gap-1">
+                              <MessageCircle className="w-3.5 h-3.5 fill-white" />
+                              {post.comment_count}
+                            </span>
+                          )}
+                        </div>
+
+                        {/* ✅ Vues réelles en bas à droite */}
+                        <div className="absolute bottom-1.5 right-1.5 flex items-center gap-1 text-white text-xs font-semibold drop-shadow-lg">
                           <Eye className="w-3.5 h-3.5" />
                           {post.view_count || 0}
                         </div>
-
-                        {post.like_count > 0 && (
-                          <div className="absolute bottom-1.5 right-1.5 flex items-center gap-1 text-white text-xs font-semibold drop-shadow-lg">
-                            <Heart className="w-3.5 h-3.5 fill-white" />
-                            {post.like_count}
-                          </div>
-                        )}
                       </button>
                     );
                   })}

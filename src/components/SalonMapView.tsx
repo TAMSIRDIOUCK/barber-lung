@@ -44,6 +44,16 @@ function hasValidCoords(salon: MapSalon): boolean {
   );
 }
 
+function hasValidUserLocation(
+  loc: { lat: number; lng: number } | null | undefined
+): loc is { lat: number; lng: number } {
+  if (!loc) return false;
+  if (typeof loc.lat !== 'number' || typeof loc.lng !== 'number') return false;
+  if (isNaN(loc.lat) || isNaN(loc.lng)) return false;
+  if (loc.lat === 0 && loc.lng === 0) return false;
+  return true;
+}
+
 function getSalonCoords(salon: MapSalon): [number, number] {
   if (hasValidCoords(salon)) {
     return [salon.latitude, salon.longitude];
@@ -129,12 +139,12 @@ function SalonMapViewInner<T extends MapSalon>(
   const hasFitRouteRef = useRef(false);
 
   // ═══════════════════════════════════════════════════════
-  // INITIALISATION DE LA CARTE (AVEC FIX SCROLL)
+  // INITIALISATION DE LA CARTE
   // ═══════════════════════════════════════════════════════
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
 
-    const initialCenter: [number, number] = userLocation
+    const initialCenter: [number, number] = hasValidUserLocation(userLocation)
       ? [userLocation.lat, userLocation.lng]
       : [DAKAR_FALLBACK.lat, DAKAR_FALLBACK.lng];
 
@@ -150,7 +160,6 @@ function SalonMapViewInner<T extends MapSalon>(
       boxZoom: false,
     });
 
-    // 🔥 Active le scrollwheel zoom uniquement quand on clique sur la carte
     map.on('click', () => {
       map.scrollWheelZoom.enable();
     });
@@ -158,23 +167,19 @@ function SalonMapViewInner<T extends MapSalon>(
       map.scrollWheelZoom.disable();
     });
 
-    // 🔥 Fix : cast `any` pour éviter l'erreur TS sur `originalEvent`
     map.on('mousedown touchstart', (e: any) => {
       if (e.originalEvent) {
         e.originalEvent.stopPropagation();
       }
     });
 
-    // Contrôles de zoom
     L.control.zoom({ position: 'bottomright' }).addTo(map);
 
-    // Tuiles de base
     L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: '&copy; OpenStreetMap contributors',
       maxZoom: 19,
     }).addTo(map);
 
-    // Tuiles de labels
     L.tileLayer(
       'https://{s}.basemaps.cartocdn.com/rastertiles/voyager_only_labels/{z}/{x}/{y}{r}.png',
       {
@@ -209,7 +214,7 @@ function SalonMapViewInner<T extends MapSalon>(
       zoomIn: () => mapRef.current?.zoomIn(),
       zoomOut: () => mapRef.current?.zoomOut(),
       centerOnUser: () => {
-        if (userLocation && mapRef.current) {
+        if (hasValidUserLocation(userLocation) && mapRef.current) {
           mapRef.current.flyTo([userLocation.lat, userLocation.lng], 16, {
             duration: 0.8,
           });
@@ -232,19 +237,11 @@ function SalonMapViewInner<T extends MapSalon>(
     return () => clearTimeout(timer);
   }, [height]);
 
-  // ── Marqueur utilisateur : UNIQUEMENT si position valide ──
+  // ── Marqueur utilisateur ──
   useEffect(() => {
     if (!mapRef.current) return;
 
-    // ❌ Position absente ou invalide → on retire le marqueur utilisateur
-    if (
-      !userLocation ||
-      typeof userLocation.lat !== 'number' ||
-      typeof userLocation.lng !== 'number' ||
-      isNaN(userLocation.lat) ||
-      isNaN(userLocation.lng) ||
-      (userLocation.lat === 0 && userLocation.lng === 0)
-    ) {
+    if (!hasValidUserLocation(userLocation)) {
       if (userMarkerRef.current && mapRef.current) {
         mapRef.current.removeLayer(userMarkerRef.current);
         userMarkerRef.current = null;
@@ -252,7 +249,6 @@ function SalonMapViewInner<T extends MapSalon>(
       return;
     }
 
-    // ✅ Position valide → on ajoute / met à jour le marqueur
     const icon = L.divIcon({
       html: buildUserMarkerHtml(),
       className: '',
@@ -271,20 +267,12 @@ function SalonMapViewInner<T extends MapSalon>(
     }
   }, [userLocation]);
 
-  // ── Cercle de rayon : UNIQUEMENT si position utilisateur valide ──
+  // ── Cercle de rayon ──
   useEffect(() => {
     if (!mapRef.current) return;
 
-    const hasValidUser =
-      !!userLocation &&
-      typeof userLocation.lat === 'number' &&
-      typeof userLocation.lng === 'number' &&
-      !isNaN(userLocation.lat) &&
-      !isNaN(userLocation.lng) &&
-      !(userLocation.lat === 0 && userLocation.lng === 0);
-
     if (
-      !hasValidUser ||
+      !hasValidUserLocation(userLocation) ||
       !isFinite(radiusFilter) ||
       (routeCoords && routeCoords.length > 0)
     ) {
@@ -295,7 +283,7 @@ function SalonMapViewInner<T extends MapSalon>(
       return;
     }
 
-    const latlng: [number, number] = [userLocation!.lat, userLocation!.lng];
+    const latlng: [number, number] = [userLocation.lat, userLocation.lng];
     if (circleRef.current) {
       circleRef.current.setLatLng(latlng);
       circleRef.current.setRadius(radiusFilter * 1000);
@@ -317,7 +305,6 @@ function SalonMapViewInner<T extends MapSalon>(
     const map = mapRef.current;
     const currentIds = new Set(salons.map((s) => s.id));
 
-    // Nettoyer les marqueurs supprimés
     Object.keys(markersRef.current).forEach((id) => {
       if (!currentIds.has(id)) {
         map.removeLayer(markersRef.current[id]);
@@ -325,7 +312,6 @@ function SalonMapViewInner<T extends MapSalon>(
       }
     });
 
-    // Ajouter / mettre à jour les marqueurs
     salons.forEach((salon) => {
       const [lat, lng] = getSalonCoords(salon);
       const isFallback = !hasValidCoords(salon);
@@ -365,28 +351,18 @@ function SalonMapViewInner<T extends MapSalon>(
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [salons, activeSalonId]);
 
-  // ── Auto-fit : fonctionne avec ou sans position utilisateur ──
+  // ── Auto-fit ──
   useEffect(() => {
     if (!mapRef.current || hasAutoFitRef.current) return;
-    if (!userLocation && salons.length === 0) return;
+    if (!hasValidUserLocation(userLocation) && salons.length === 0) return;
     if (routeCoords && routeCoords.length > 0) return;
 
     const bounds = L.latLngBounds([]);
 
-    // ✅ Inclure la position utilisateur seulement si valide
-    const hasValidUser =
-      !!userLocation &&
-      typeof userLocation.lat === 'number' &&
-      typeof userLocation.lng === 'number' &&
-      !isNaN(userLocation.lat) &&
-      !isNaN(userLocation.lng) &&
-      !(userLocation.lat === 0 && userLocation.lng === 0);
-
-    if (hasValidUser && userLocation) {
+    if (hasValidUserLocation(userLocation)) {
       bounds.extend([userLocation.lat, userLocation.lng]);
     }
 
-    // ✅ Toujours inclure les salons (avec coordonnées valides)
     salons.forEach((s) => {
       if (hasValidCoords(s)) {
         bounds.extend([s.latitude, s.longitude]);
@@ -400,18 +376,12 @@ function SalonMapViewInner<T extends MapSalon>(
       });
       hasAutoFitRef.current = true;
     } else {
-      // ✅ Aucun point valide → centrer sur Dakar par défaut
-      mapRef.current.setView(
-        [DAKAR_FALLBACK.lat, DAKAR_FALLBACK.lng],
-        13
-      );
+      mapRef.current.setView([DAKAR_FALLBACK.lat, DAKAR_FALLBACK.lng], 13);
       hasAutoFitRef.current = true;
     }
   }, [salons, userLocation, routeCoords]);
 
-  // ═══════════════════════════════════════════════════════
-  // 🔥 TRACÉ DE L'ITINÉRAIRE — style Google Maps
-  // ═══════════════════════════════════════════════════════
+  // ── Itinéraire ──
   useEffect(() => {
     if (!mapRef.current) return;
     const map = mapRef.current;
@@ -433,7 +403,6 @@ function SalonMapViewInner<T extends MapSalon>(
       return;
     }
 
-    // Nettoyer les anciens tracés
     if (routeOutlineRef.current) {
       map.removeLayer(routeOutlineRef.current);
       routeOutlineRef.current = null;
@@ -447,7 +416,6 @@ function SalonMapViewInner<T extends MapSalon>(
       endMarkerRef.current = null;
     }
 
-    // Contour noir
     routeOutlineRef.current = L.polyline(routeCoords, {
       color: '#000000',
       weight: 12,
@@ -456,7 +424,6 @@ function SalonMapViewInner<T extends MapSalon>(
       lineJoin: 'round',
     }).addTo(map);
 
-    // Ligne bleue
     routeLineRef.current = L.polyline(routeCoords, {
       color: '#4285F4',
       weight: 7,
@@ -465,7 +432,6 @@ function SalonMapViewInner<T extends MapSalon>(
       lineJoin: 'round',
     }).addTo(map);
 
-    // Marqueur de destination
     if (routeCoords.length >= 2) {
       const end = routeCoords[routeCoords.length - 1];
 
@@ -507,7 +473,7 @@ function SalonMapViewInner<T extends MapSalon>(
         touchAction: 'pan-x pan-y',
         WebkitOverflowScrolling: 'touch',
       }}
-      className="bg-zinc-100"
+      className="relative z-0 bg-zinc-100"
     />
   );
 }
