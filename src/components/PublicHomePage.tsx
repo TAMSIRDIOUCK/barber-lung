@@ -148,8 +148,10 @@ function isVideoUrl(url?: string | null): boolean {
   return /\.(mp4|webm|mov|avi|m4v)(\?|#|$)/i.test(url);
 }
 
+// ═══════════════════════════════════════════════════════════════════
 // ✅ Capture d'une frame vidéo → dataURL (poster)
 // Fonctionne SANS authentification (URL publique du storage)
+// ═══════════════════════════════════════════════════════════════════
 async function captureVideoThumbnail(url: string): Promise<string | null> {
   return new Promise((resolve) => {
     let settled = false;
@@ -255,6 +257,34 @@ function SafeImage({
       loading="lazy"
       onError={() => setFailed(true)}
     />
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════════
+// ✅ VideoPoster — affiche la miniature ou un fallback élégant
+// ═══════════════════════════════════════════════════════════════════
+function VideoPoster({
+  poster,
+  className = '',
+}: {
+  poster?: string | null;
+  className?: string;
+}) {
+  if (poster) {
+    return (
+      <img
+        src={poster}
+        alt=""
+        className={`${className} object-cover`}
+        loading="lazy"
+      />
+    );
+  }
+
+  return (
+    <div className={`${className} bg-gradient-to-br from-zinc-800 to-zinc-900 flex items-center justify-center`}>
+      <Play className="w-7 h-7 text-white/60 fill-white/60" />
+    </div>
   );
 }
 
@@ -626,14 +656,36 @@ export default function PublicHomePage({
 
   const [showPublicProfile, setShowPublicProfile] = useState<string | null>(null);
   const [initialPostId, setInitialPostId] = useState<string | null>(null);
-  // ✅ NOUVEAU : index exact du post cliqué (évite le bug "clic vidéo 2 → ouvre vidéo 1")
   const [initialPostIndex, setInitialPostIndex] = useState<number | null>(null);
-  // ✅ NOUVEAU : clé unique pour forcer le remontage du profil
   const [profileKey, setProfileKey] = useState(0);
 
-  // ✅ Miniatures vidéo (portfolio)
-  const [videoThumbnails, setVideoThumbnails] = useState<Record<string, string>>({});
+  // ✅ Miniatures vidéo (portfolio + stories)
+  const [videoThumbnails, setVideoThumbnails] = useState<Record<string, string>>(() => {
+    try {
+      const raw = localStorage.getItem('video_thumbnails_cache');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch {}
+    return {};
+  });
   const thumbJobsRef = useRef<Set<string>>(new Set());
+
+  // Persistance des miniatures (dataURLs courtes)
+  useEffect(() => {
+    const keys = Object.keys(videoThumbnails);
+    if (keys.length === 0) return;
+    try {
+      // On garde seulement les 60 dernières pour éviter de saturer localStorage
+      const entries = keys.slice(-60);
+      const reduced: Record<string, string> = {};
+      entries.forEach((k) => {
+        reduced[k] = videoThumbnails[k];
+      });
+      localStorage.setItem('video_thumbnails_cache', JSON.stringify(reduced));
+    } catch {}
+  }, [videoThumbnails]);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -652,10 +704,6 @@ export default function PublicHomePage({
     });
   }, [stories]);
 
-  const isStoryViewed = useCallback((storyId: string) => {
-    return viewedStories.has(storyId);
-  }, [viewedStories]);
-
   const getStoryStatusForSalon = useCallback((salonId: string) => {
     return getStoryStatus(salonId, stories, viewedStories);
   }, [stories, viewedStories]);
@@ -667,10 +715,9 @@ export default function PublicHomePage({
     setShowPublicProfile(salonId);
   }, []);
 
-  // ✅ CORRIGÉ : transmet l'index exact du post dans le tableau du salon
-  const viewProfileWithPost = useCallback((salonId: string, postId: string) => {
+  const viewProfileWithPost = useCallback((salonId: string, postId: string, postIndex?: number) => {
     setInitialPostId(postId);
-    setInitialPostIndex(null);
+    setInitialPostIndex(postIndex ?? null);
     setProfileKey((k) => k + 1);
     setShowPublicProfile(salonId);
   }, []);
@@ -1485,13 +1532,29 @@ export default function PublicHomePage({
       setPortfolioBySalon(portfolioMap);
 
       // ✅ Générer miniatures vidéo SANS condition d'authentification
+      // pour toutes les vidéos du portfolio ET les stories vidéo
       const videoPosts = Object.values(portfolioMap).flat().filter((p) => p.media_type === 'video');
-      videoPosts.slice(0, 30).forEach(async (p) => {
-        if (thumbJobsRef.current.has(p.id)) return;
-        thumbJobsRef.current.add(p.id);
-        const thumb = await captureVideoThumbnail(p.image_url);
+      const videoStories = storiesWithViewCounts.filter(
+        (s) => s.media_type === 'video' || isVideoUrl(s.image_url)
+      );
+
+      const allVideoItems: { id: string; url: string; cacheKey: string }[] = [
+        ...videoPosts.map((p) => ({ id: p.id, url: p.image_url, cacheKey: p.id })),
+        ...videoStories.map((s) => ({ id: s.id, url: s.image_url, cacheKey: `story:${s.id}` })),
+      ];
+
+      allVideoItems.slice(0, 40).forEach(async (item) => {
+        if (thumbJobsRef.current.has(item.cacheKey)) return;
+        // Déjà en cache localStorage ?
+        if (videoThumbnails[item.cacheKey]) {
+          thumbJobsRef.current.add(item.cacheKey);
+          return;
+        }
+        thumbJobsRef.current.add(item.cacheKey);
+
+        const thumb = await captureVideoThumbnail(item.url);
         if (thumb) {
-          setVideoThumbnails((prev) => ({ ...prev, [p.id]: thumb }));
+          setVideoThumbnails((prev) => ({ ...prev, [item.cacheKey]: thumb }));
         }
       });
 
@@ -2560,28 +2623,13 @@ export default function PublicHomePage({
                     return (
                       <div
                         key={post.id}
-                        onClick={() => {
-                          // ✅ CORRIGÉ : on transmet l'ID exact du post cliqué
-                          // + son index dans le tableau `posts` du salon
-                          viewProfileWithPost(salon.id, post.id);
-                        }}
+                        onClick={() => viewProfileWithPost(salon.id, post.id, idx)}
                         className="relative flex-shrink-0 snap-start bg-zinc-800 cursor-pointer"
                         style={{ width: 'calc(33.333% - 2px)', aspectRatio: '1 / 1' }}
                         data-post-index={idx}
                       >
                         {isVideoPost ? (
-                          poster ? (
-                            <img
-                              src={poster}
-                              alt=""
-                              className="w-full h-full object-cover"
-                              loading="lazy"
-                            />
-                          ) : (
-                            <div className="w-full h-full bg-gradient-to-br from-zinc-800 to-zinc-900 flex items-center justify-center">
-                              <Play className="w-7 h-7 text-white/60 fill-white/60" />
-                            </div>
-                          )
+                          <VideoPoster poster={poster} className="w-full h-full" />
                         ) : (
                           <img
                             src={post.image_url}
