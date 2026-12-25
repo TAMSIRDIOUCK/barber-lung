@@ -156,40 +156,86 @@ async function deleteExpiredStories() {
   } catch {}
 }
 
+// ═══════════════════════════════════════════════════════════════════
+// ✅ recordPostView robuste : vérifie l'existence du profil, fallback device_id
+// ═══════════════════════════════════════════════════════════════════
 async function recordPostView(
   postId: string,
-  userId: string | null
+  profileId: string | null,
+  targetType: 'portfolio' | 'story' = 'portfolio'
 ): Promise<boolean> {
   try {
     const deviceId = getDeviceId();
 
+    // 1. Vérifier si la vue existe déjà
     let query = supabase
       .from('views')
       .select('id')
-      .eq('target_type', 'portfolio')
+      .eq('target_type', targetType)
       .eq('target_id', postId);
 
-    if (userId) {
-      query = query.eq('profile_id', userId).is('device_id', null);
+    if (profileId) {
+      query = query.eq('profile_id', profileId);
     } else {
-      query = query.is('profile_id', null).eq('device_id', deviceId);
+      query = query.eq('device_id', deviceId);
     }
 
     const { data: existing } = await query.limit(1).maybeSingle();
     if (existing) return true;
 
+    // 2. Vérifier que profileId existe réellement dans profiles
+    let validProfileId: string | null = null;
+    if (profileId) {
+      const { data: prof } = await supabase
+        .from('profiles')
+        .select('id')
+        .eq('id', profileId)
+        .maybeSingle();
+
+      if (prof?.id) {
+        validProfileId = prof.id;
+      }
+    }
+
+    // 3. Insert avec profile_id valide (ou null) + device_id
     const payload: any = {
-      target_type: 'portfolio',
+      target_type: targetType,
       target_id: postId,
-      profile_id: userId || null,
-      device_id: userId ? null : deviceId,
+      profile_id: validProfileId,
+      device_id: validProfileId ? null : deviceId,
     };
 
     const { error } = await supabase.from('views').insert(payload);
-    if (error && error.code !== '23505') {
+
+    // 23505 = unique conflict (déjà enregistré) → OK
+    if (error && error.code === '23505') {
+      return true;
+    }
+
+    // 23503 = FK invalide → retenter avec device_id seul
+    if (error && error.code === '23503') {
+      const retryPayload: any = {
+        target_type: targetType,
+        target_id: postId,
+        profile_id: null,
+        device_id: deviceId,
+      };
+      const { error: retryError } = await supabase
+        .from('views')
+        .insert(retryPayload);
+
+      if (retryError && retryError.code !== '23505') {
+        console.error('Erreur recordPostView (retry):', retryError);
+        return false;
+      }
+      return true;
+    }
+
+    if (error) {
       console.error('Erreur recordPostView:', error);
       return false;
     }
+
     return true;
   } catch (e) {
     console.error('Exception recordPostView:', e);
@@ -197,12 +243,12 @@ async function recordPostView(
   }
 }
 
-async function fetchRealViewCount(postId: string): Promise<number> {
+async function fetchRealViewCount(postId: string, targetType: 'portfolio' | 'story' = 'portfolio'): Promise<number> {
   try {
     const { count, error } = await supabase
       .from('views')
       .select('*', { count: 'exact', head: true })
-      .eq('target_type', 'portfolio')
+      .eq('target_type', targetType)
       .eq('target_id', postId);
 
     if (error) {
@@ -305,14 +351,14 @@ function StoryViewer({
   onClose,
   currentIndex = 0,
   onStoryDeleted,
-  userId,
+  profileId,
   onRefreshStories,
 }: {
   stories: Story[];
   onClose: () => void;
   currentIndex?: number;
   onStoryDeleted?: (storyId: string) => void;
-  userId?: string;
+  profileId?: string | null;
   onRefreshStories?: () => Promise<void>;
 }) {
   const [index, setIndex] = useState(currentIndex);
@@ -359,13 +405,14 @@ function StoryViewer({
     return `${minutes}min`;
   };
 
+  // ✅ Enregistrer la vue avec profileId (pas userId !)
   useEffect(() => {
     const currentStory = stories[index];
     if (!currentStory?.id) return;
     if (viewRegisteredRef.current.has(currentStory.id)) return;
     viewRegisteredRef.current.add(currentStory.id);
-    recordPostView(currentStory.id, userId || null).catch(() => {});
-  }, [index, stories, userId]);
+    recordPostView(currentStory.id, profileId || null, 'story').catch(() => {});
+  }, [index, stories, profileId]);
 
   useEffect(() => {
     setIsLoading(true);
@@ -428,7 +475,7 @@ function StoryViewer({
   }, [index]);
 
   const handleDeleteStory = async () => {
-    if (!currentStory || !userId || isDeleting) return;
+    if (!currentStory || !profileId || isDeleting) return;
     setIsDeleting(true);
     try {
       await supabase.from('stories').delete().eq('id', currentStory.id);
@@ -835,7 +882,7 @@ function TikTokVideo({
 }
 
 // ═══════════════════════════════════════════════════════════════════
-// 🔥 PORTFOLIO FEED VIEWER (scroll fluide via IntersectionObserver)
+// 🔥 PORTFOLIO FEED VIEWER
 // ═══════════════════════════════════════════════════════════════════
 function PortfolioFeedViewer({
   posts,
@@ -961,15 +1008,16 @@ function PortfolioFeedViewer({
     };
   }, [currentIndex]);
 
+  // ✅ Passe profile?.id (ID ligne profiles) — recordPostView vérifie l'existence
   useEffect(() => {
     if (!currentPost?.id) return;
     if (viewedPostsRef.current.has(currentPost.id)) return;
     viewedPostsRef.current.add(currentPost.id);
 
     (async () => {
-      const recorded = await recordPostView(currentPost.id, profile?.id || null);
+      const recorded = await recordPostView(currentPost.id, profile?.id || null, 'portfolio');
       if (recorded) {
-        const realCount = await fetchRealViewCount(currentPost.id);
+        const realCount = await fetchRealViewCount(currentPost.id, 'portfolio');
         onPostUpdated(currentPost.id, { view_count: realCount });
       }
     })();
@@ -2408,7 +2456,6 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
 
   const hasActiveStory = stories.length > 0;
 
-  // 🔥 Anneau dégradé style Instagram
   const storyRingStyle: React.CSSProperties = {
     background:
       'conic-gradient(from 180deg at 50% 50%, #feda75 0deg, #fa7e1e 60deg, #d62976 120deg, #962fbf 200deg, #4f5bd5 280deg, #feda75 360deg)',
@@ -2422,7 +2469,6 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
       {/* ═══ En-tête avec UN SEUL cercle avatar (cliquable pour story) ═══ */}
       <div className="flex items-center gap-3 p-3">
         <div className="relative flex-shrink-0">
-          {/* Cercle dégradé uniquement si story active */}
           <button
             onClick={() => {
               if (hasActiveStory) openStoryViewer(0);
@@ -2456,7 +2502,6 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
             </div>
           </button>
 
-          {/* Bouton "+" pour ajouter une story */}
           <button
             onClick={(e) => {
               e.stopPropagation();
@@ -2724,13 +2769,14 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
         </div>
       )}
 
+      {/* ✅ Passe profileId (ID ligne profiles) au StoryViewer */}
       {showStoryViewer && stories.length > 0 && (
         <StoryViewer
           stories={stories}
           currentIndex={storyViewerIndex}
           onClose={() => setShowStoryViewer(false)}
           onStoryDeleted={handleStoryDeleted}
-          userId={userId}
+          profileId={profile.id}
           onRefreshStories={refreshStories}
         />
       )}
