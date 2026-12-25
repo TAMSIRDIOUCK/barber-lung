@@ -3,7 +3,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Edit2, Camera, MapPin, Star, Plus, X, Upload, Save, ChevronLeft,
   ChevronRight, Scissors, Trash2, Play, Loader2, Eye, Heart, Clock,
-  Grid3x3, Image as ImageIcon, MessageCircle, Send, Volume2, VolumeX, Music
+  Image as ImageIcon, MessageCircle, Send, Volume2, VolumeX, Music
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { SalonLocationEditor } from './SalonLocationEditor';
@@ -156,7 +156,6 @@ async function deleteExpiredStories() {
   } catch {}
 }
 
-// ✅ Vues réelles — SELECT avant INSERT (gère les NULL)
 async function recordPostView(
   postId: string,
   userId: string | null
@@ -298,14 +297,16 @@ async function captureVideoThumbnail(url: string): Promise<string | null> {
   });
 }
 
-// ── StoryViewer ──
+// ═══════════════════════════════════════════════════════════════════
+// 🔥 STORY VIEWER STYLE INSTAGRAM
+// ═══════════════════════════════════════════════════════════════════
 function StoryViewer({
   stories,
   onClose,
   currentIndex = 0,
   onStoryDeleted,
   userId,
-  onRefreshStories
+  onRefreshStories,
 }: {
   stories: Story[];
   onClose: () => void;
@@ -322,9 +323,14 @@ function StoryViewer({
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
   const [soundOn, setSoundOn] = useState(true);
+
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const viewRegisteredRef = useRef<Set<string>>(new Set());
+  const touchStartXRef = useRef<number>(0);
+  const touchStartTimeRef = useRef<number>(0);
+  const isLongPressRef = useRef<boolean>(false);
+  const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     const handle = navStack.push('StoryViewer', () => {
@@ -376,6 +382,10 @@ function StoryViewer({
     if (isCurrentVideo) return;
     if (isPaused || !isImageLoaded) return;
 
+    const duration = 5000;
+    const interval = 50;
+    const increment = (interval / duration) * 100;
+
     timerRef.current = setInterval(() => {
       setProgress((prev) => {
         if (prev >= 100) {
@@ -387,9 +397,9 @@ function StoryViewer({
             return 100;
           }
         }
-        return prev + 1.5;
+        return prev + increment;
       });
-    }, 50);
+    }, interval);
 
     return () => {
       if (timerRef.current) clearInterval(timerRef.current);
@@ -402,6 +412,20 @@ function StoryViewer({
   const isVideo =
     currentStory.media_type === 'video' ||
     currentStory.image_url?.match(/\.(mp4|webm|mov|avi)$/i);
+
+  const goNext = useCallback(() => {
+    if (index < stories.length - 1) {
+      setIndex((p) => p + 1);
+    } else {
+      onClose();
+    }
+  }, [index, stories.length, onClose]);
+
+  const goPrev = useCallback(() => {
+    if (index > 0) {
+      setIndex((p) => p - 1);
+    }
+  }, [index]);
 
   const handleDeleteStory = async () => {
     if (!currentStory || !userId || isDeleting) return;
@@ -453,31 +477,139 @@ function StoryViewer({
   };
 
   const handleVideoEnded = () => {
-    if (index < stories.length - 1) setIndex((p) => p + 1);
-    else onClose();
+    goNext();
   };
+
+  const handleTouchStart = (e: React.TouchEvent) => {
+    const touch = e.touches[0];
+    touchStartXRef.current = touch.clientX;
+    touchStartTimeRef.current = Date.now();
+    isLongPressRef.current = false;
+
+    longPressTimerRef.current = setTimeout(() => {
+      isLongPressRef.current = true;
+      setIsPaused(true);
+    }, 200);
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent) => {
+    if (longPressTimerRef.current) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+
+    const touch = e.changedTouches[0];
+    const deltaX = touch.clientX - touchStartXRef.current;
+    const deltaTime = Date.now() - touchStartTimeRef.current;
+
+    if (isLongPressRef.current) {
+      setIsPaused(false);
+      isLongPressRef.current = false;
+      return;
+    }
+
+    if (Math.abs(deltaX) > 50) {
+      if (deltaX < 0) goNext();
+      else goPrev();
+      return;
+    }
+
+    if (deltaTime < 300) {
+      const screenWidth = window.innerWidth;
+      const tapX = touch.clientX;
+      if (tapX < screenWidth / 3) goPrev();
+      else if (tapX > (screenWidth * 2) / 3) goNext();
+    }
+  };
+
+  const handleTouchCancel = () => {
+    if (longPressTimerRef.current) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    setIsPaused(false);
+    isLongPressRef.current = false;
+  };
+
+  const handleMouseDown = (e: React.MouseEvent) => {
+    touchStartXRef.current = e.clientX;
+    touchStartTimeRef.current = Date.now();
+    isLongPressRef.current = false;
+
+    longPressTimerRef.current = setTimeout(() => {
+      isLongPressRef.current = true;
+      setIsPaused(true);
+    }, 200);
+  };
+
+  const handleMouseUp = (e: React.MouseEvent) => {
+    if (longPressTimerRef.current) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+
+    if (isLongPressRef.current) {
+      setIsPaused(false);
+      isLongPressRef.current = false;
+      return;
+    }
+
+    const deltaX = e.clientX - touchStartXRef.current;
+    const deltaTime = Date.now() - touchStartTimeRef.current;
+
+    if (Math.abs(deltaX) > 50) {
+      if (deltaX < 0) goNext();
+      else goPrev();
+      return;
+    }
+
+    if (deltaTime < 300) {
+      const screenWidth = window.innerWidth;
+      const tapX = e.clientX;
+      if (tapX < screenWidth / 3) goPrev();
+      else if (tapX > (screenWidth * 2) / 3) goNext();
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearInterval(timerRef.current);
+      if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
+    };
+  }, []);
 
   return (
     <div
       translate="no"
-      className="fixed inset-0 z-[100] bg-black flex flex-col"
-      onTouchStart={() => setIsPaused(true)}
-      onTouchEnd={() => setIsPaused(false)}
-      onMouseDown={() => setIsPaused(true)}
-      onMouseUp={() => setIsPaused(false)}
+      className="fixed inset-0 z-[100] bg-black flex flex-col select-none"
+      onTouchStart={handleTouchStart}
+      onTouchEnd={handleTouchEnd}
+      onTouchCancel={handleTouchCancel}
+      onMouseDown={handleMouseDown}
+      onMouseUp={handleMouseUp}
+      onContextMenu={(e) => e.preventDefault()}
     >
-      <div className="flex gap-1 px-3 pt-3 pb-2 flex-shrink-0">
+      <div className="flex gap-1 px-3 pt-3 pb-2 flex-shrink-0 z-30">
         {stories.map((_, i) => (
-          <div key={i} className="flex-1 h-0.5 bg-zinc-600 rounded-full overflow-hidden">
+          <div
+            key={i}
+            className="flex-1 h-0.5 bg-zinc-600 rounded-full overflow-hidden cursor-pointer"
+            onClick={(e) => {
+              e.stopPropagation();
+              setIndex(i);
+            }}
+          >
             <div
-              className="h-full bg-white transition-all duration-100"
-              style={{ width: i < index ? '100%' : i === index ? `${progress}%` : '0%' }}
+              className="h-full bg-white transition-none"
+              style={{
+                width: i < index ? '100%' : i === index ? `${progress}%` : '0%',
+              }}
             />
           </div>
         ))}
       </div>
 
-      <div className="flex items-center justify-between px-4 py-2 flex-shrink-0">
+      <div className="flex items-center justify-between px-4 py-2 flex-shrink-0 z-30">
         <div className="flex items-center gap-3 min-w-0">
           <div className="w-9 h-9 rounded-full bg-zinc-800 overflow-hidden border-2 border-white flex-shrink-0">
             {currentStory.image_url ? (
@@ -491,7 +623,12 @@ function StoryViewer({
           <div className="text-left min-w-0">
             <p className="text-white font-semibold text-sm truncate">Story</p>
             <div className="flex items-center gap-2 text-xs text-zinc-400">
-              <span>{new Date(currentStory.created_at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}</span>
+              <span>
+                {new Date(currentStory.created_at).toLocaleTimeString('fr-FR', {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })}
+              </span>
               <span className="flex items-center gap-0.5">
                 <Clock className="w-3 h-3" />
                 <span>{getTimeRemaining(currentStory.created_at)}</span>
@@ -510,7 +647,8 @@ function StoryViewer({
         <div className="flex items-center gap-2 flex-shrink-0">
           {isVideo && (
             <button
-              onClick={() => {
+              onClick={(e) => {
+                e.stopPropagation();
                 const v = videoRef.current;
                 if (!v) return;
                 const next = !soundOn;
@@ -523,13 +661,22 @@ function StoryViewer({
             </button>
           )}
           <button
-            onClick={() => setShowDeleteConfirm(true)}
+            onClick={(e) => {
+              e.stopPropagation();
+              setShowDeleteConfirm(true);
+            }}
             disabled={isDeleting}
             className="text-white/70 hover:text-red-400 transition p-1.5 rounded-full hover:bg-red-500/20 disabled:opacity-50"
           >
             <Trash2 className="w-5 h-5" />
           </button>
-          <button onClick={onClose} className="text-white/70 hover:text-white transition p-1.5 rounded-full hover:bg-white/10">
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              onClose();
+            }}
+            className="text-white/70 hover:text-white transition p-1.5 rounded-full hover:bg-white/10"
+          >
             <X className="w-6 h-6" />
           </button>
         </div>
@@ -537,7 +684,7 @@ function StoryViewer({
 
       <div className="flex-1 flex items-center justify-center px-2 py-1 min-h-0 relative">
         {isLoading && (
-          <div className="absolute inset-0 flex items-center justify-center">
+          <div className="absolute inset-0 flex items-center justify-center z-10">
             <div className="w-10 h-10 border-3 border-zinc-600 border-t-white rounded-full animate-spin" />
           </div>
         )}
@@ -568,26 +715,36 @@ function StoryViewer({
               }`}
               onLoad={handleImageLoad}
               onError={handleImageError}
+              draggable={false}
             />
           )}
         </div>
       </div>
 
       <button
-        onClick={() => index > 0 && setIndex((p) => p - 1)}
-        className="absolute left-0 top-1/2 -translate-y-1/2 w-12 h-24 flex items-center justify-start pl-2 text-white/30 hover:text-white/60 transition"
+        onClick={(e) => {
+          e.stopPropagation();
+          goPrev();
+        }}
+        className="hidden md:flex absolute left-0 top-1/2 -translate-y-1/2 w-12 h-24 items-center justify-start pl-2 text-white/30 hover:text-white/60 transition z-20"
       >
         <ChevronLeft className="w-8 h-8" />
       </button>
       <button
-        onClick={() => index < stories.length - 1 && setIndex((p) => p + 1)}
-        className="absolute right-0 top-1/2 -translate-y-1/2 w-12 h-24 flex items-center justify-end pr-2 text-white/30 hover:text-white/60 transition"
+        onClick={(e) => {
+          e.stopPropagation();
+          goNext();
+        }}
+        className="hidden md:flex absolute right-0 top-1/2 -translate-y-1/2 w-12 h-24 items-center justify-end pr-2 text-white/30 hover:text-white/60 transition z-20"
       >
         <ChevronRight className="w-8 h-8" />
       </button>
 
       {showDeleteConfirm && (
-        <div className="absolute inset-0 bg-black/60 flex items-center justify-center z-10">
+        <div
+          className="absolute inset-0 bg-black/60 flex items-center justify-center z-40"
+          onClick={(e) => e.stopPropagation()}
+        >
           <div className="bg-zinc-900 rounded-2xl p-6 max-w-sm w-full mx-4 border border-zinc-700">
             <h3 className="text-white font-bold text-lg mb-2">Supprimer la story ?</h3>
             <p className="text-zinc-400 text-sm mb-4">Cette action est irréversible.</p>
@@ -613,7 +770,9 @@ function StoryViewer({
   );
 }
 
-// ✅ TikTokVideo
+// ═══════════════════════════════════════════════════════════════════
+// 🔥 TIKTOK VIDEO
+// ═══════════════════════════════════════════════════════════════════
 function TikTokVideo({
   src,
   active,
@@ -647,7 +806,9 @@ function TikTokVideo({
       }
     } else {
       v.pause();
-      try { v.currentTime = 0; } catch {}
+      try {
+        v.currentTime = 0;
+      } catch {}
       v.muted = true;
     }
   }, [active, soundOn, onSoundChange]);
@@ -674,7 +835,7 @@ function TikTokVideo({
 }
 
 // ═══════════════════════════════════════════════════════════════════
-// 🔥 PORTFOLIO FEED VIEWER (vues réelles + vidéos fluides)
+// 🔥 PORTFOLIO FEED VIEWER (scroll fluide via IntersectionObserver)
 // ═══════════════════════════════════════════════════════════════════
 function PortfolioFeedViewer({
   posts,
@@ -708,6 +869,8 @@ function PortfolioFeedViewer({
 
   const feedRef = useRef<HTMLDivElement>(null);
   const viewedPostsRef = useRef<Set<string>>(new Set());
+  const observerRef = useRef<IntersectionObserver | null>(null);
+  const itemRefs = useRef<(HTMLDivElement | null)[]>([]);
 
   const currentPost = posts[currentIndex];
 
@@ -739,21 +902,65 @@ function PortfolioFeedViewer({
   }, [showDeleteConfirm]);
 
   useEffect(() => {
-    if (!feedRef.current) return;
     const raf1 = requestAnimationFrame(() => {
       const raf2 = requestAnimationFrame(() => {
         const container = feedRef.current;
         if (!container) return;
-        const children = container.querySelectorAll('[data-feed-item]');
-        const target = children[initialIndex] as HTMLElement | undefined;
+        const target = itemRefs.current[initialIndex];
         if (target) {
-          target.scrollIntoView({ behavior: 'instant' as ScrollBehavior, block: 'start' });
+          target.scrollIntoView({
+            behavior: 'instant' as ScrollBehavior,
+            block: 'start',
+          });
         }
       });
       return () => cancelAnimationFrame(raf2);
     });
     return () => cancelAnimationFrame(raf1);
   }, []);
+
+  // ✅ IntersectionObserver typé correctement
+  useEffect(() => {
+    const container = feedRef.current;
+    if (!container) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        let bestEntry: IntersectionObserverEntry | null = null;
+        let bestRatio = 0;
+
+        for (const entry of entries) {
+          if (entry.isIntersecting && entry.intersectionRatio > bestRatio) {
+            bestRatio = entry.intersectionRatio;
+            bestEntry = entry;
+          }
+        }
+
+        if (bestEntry !== null && bestRatio > 0.6) {
+          const idx = Number((bestEntry.target as HTMLElement).dataset.index);
+          if (!isNaN(idx) && idx !== currentIndex) {
+            setCurrentIndex(idx);
+            setFeedSoundOn(true);
+          }
+        }
+      },
+      {
+        root: container,
+        threshold: [0, 0.25, 0.5, 0.75, 1],
+      }
+    );
+
+    observerRef.current = observer;
+
+    itemRefs.current.forEach((el) => {
+      if (el) observer.observe(el);
+    });
+
+    return () => {
+      observer.disconnect();
+      observerRef.current = null;
+    };
+  }, [currentIndex]);
 
   useEffect(() => {
     if (!currentPost?.id) return;
@@ -822,18 +1029,21 @@ function PortfolioFeedViewer({
     }
   }, [currentPost, newComment, postingComment, profile, onPostUpdated]);
 
-  const handleDeleteComment = useCallback(async (commentId: string) => {
-    if (!currentPost) return;
-    setDeletingCommentId(commentId);
-    try {
-      await supabase.from('portfolio_comments').delete().eq('id', commentId);
-      setComments((prev) => prev.filter((c) => c.id !== commentId));
-      const realCount = await fetchCommentCount(currentPost.id);
-      onPostUpdated(currentPost.id, { comment_count: realCount });
-    } finally {
-      setDeletingCommentId(null);
-    }
-  }, [currentPost, onPostUpdated]);
+  const handleDeleteComment = useCallback(
+    async (commentId: string) => {
+      if (!currentPost) return;
+      setDeletingCommentId(commentId);
+      try {
+        await supabase.from('portfolio_comments').delete().eq('id', commentId);
+        setComments((prev) => prev.filter((c) => c.id !== commentId));
+        const realCount = await fetchCommentCount(currentPost.id);
+        onPostUpdated(currentPost.id, { comment_count: realCount });
+      } finally {
+        setDeletingCommentId(null);
+      }
+    },
+    [currentPost, onPostUpdated]
+  );
 
   const handleDeletePost = useCallback(async () => {
     if (!currentPost || isDeleting) return;
@@ -858,11 +1068,14 @@ function PortfolioFeedViewer({
       const hours = Math.floor(minutes / 60);
       const days = Math.floor(hours / 24);
 
-      if (seconds < 60) return 'à l\'instant';
+      if (seconds < 60) return "à l'instant";
       if (minutes < 60) return `il y a ${minutes} min`;
       if (hours < 24) return `il y a ${hours} h`;
       if (days < 7) return `il y a ${days} j`;
-      return new Date(dateStr).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short' });
+      return new Date(dateStr).toLocaleDateString('fr-FR', {
+        day: '2-digit',
+        month: 'short',
+      });
     } catch {
       return '';
     }
@@ -909,14 +1122,10 @@ function PortfolioFeedViewer({
       <div
         ref={feedRef}
         className="h-full overflow-y-scroll snap-y snap-mandatory"
-        style={{ scrollSnapType: 'y mandatory', WebkitOverflowScrolling: 'touch' }}
-        onScroll={(e) => {
-          const target = e.currentTarget;
-          const idx = Math.round(target.scrollTop / target.clientHeight);
-          if (idx !== currentIndex && idx >= 0 && idx < posts.length) {
-            setCurrentIndex(idx);
-            setFeedSoundOn(true);
-          }
+        style={{
+          scrollSnapType: 'y mandatory',
+          WebkitOverflowScrolling: 'touch',
+          scrollBehavior: 'smooth',
         }}
       >
         {posts.map((post, index) => {
@@ -927,6 +1136,10 @@ function PortfolioFeedViewer({
           return (
             <div
               key={post.id}
+              ref={(el) => {
+                itemRefs.current[index] = el;
+              }}
+              data-index={index}
               data-feed-item
               className="relative h-full w-full snap-start snap-always flex items-center justify-center"
               style={{ scrollSnapAlign: 'start', height: '100vh' }}
@@ -947,6 +1160,7 @@ function PortfolioFeedViewer({
                     alt=""
                     className="max-w-full max-h-full object-contain"
                     loading="lazy"
+                    draggable={false}
                   />
                 )}
               </div>
@@ -1006,7 +1220,8 @@ function PortfolioFeedViewer({
                 <div className="flex items-center gap-1.5 text-white/90 text-xs">
                   <Music className="w-3 h-3" />
                   <span className="drop-shadow-lg truncate">
-                    {post.media_type === 'video' ? 'Vidéo' : 'Photo'} • {formatRelativeTime(post.created_at)}
+                    {post.media_type === 'video' ? 'Vidéo' : 'Photo'} •{' '}
+                    {formatRelativeTime(post.created_at)}
                   </span>
                 </div>
               </div>
@@ -1030,7 +1245,9 @@ function PortfolioFeedViewer({
           >
             <div className="w-12 h-1 bg-zinc-700 rounded-full mx-auto mt-3 sm:hidden flex-shrink-0" />
             <div className="flex items-center justify-between p-4 border-b border-zinc-800 flex-shrink-0">
-              <h3 className="font-bold text-white text-base">Commentaires ({comments.length})</h3>
+              <h3 className="font-bold text-white text-base">
+                Commentaires ({comments.length})
+              </h3>
               <button
                 onClick={() => setShowComments(false)}
                 className="p-1.5 rounded-full hover:bg-zinc-800 transition"
@@ -1048,7 +1265,9 @@ function PortfolioFeedViewer({
                 <div className="flex flex-col items-center justify-center py-16 text-center">
                   <MessageCircle className="w-12 h-12 text-zinc-700 mb-3" />
                   <p className="text-white font-semibold text-sm">Aucun commentaire</p>
-                  <p className="text-zinc-500 text-xs mt-1">Vos clients peuvent commenter vos photos</p>
+                  <p className="text-zinc-500 text-xs mt-1">
+                    Vos clients peuvent commenter vos photos
+                  </p>
                 </div>
               ) : (
                 <div className="space-y-4">
@@ -1059,7 +1278,11 @@ function PortfolioFeedViewer({
                       <div key={comment.id} className="flex items-start gap-3 group">
                         <div className="w-9 h-9 rounded-full bg-zinc-800 overflow-hidden flex-shrink-0 border border-zinc-700">
                           {comment.author_avatar ? (
-                            <img src={comment.author_avatar} alt="" className="w-full h-full object-cover" />
+                            <img
+                              src={comment.author_avatar}
+                              alt=""
+                              className="w-full h-full object-cover"
+                            />
                           ) : (
                             <div className="w-full h-full flex items-center justify-center">
                               <Scissors className="w-4 h-4 text-zinc-500" />
@@ -1068,8 +1291,9 @@ function PortfolioFeedViewer({
                         </div>
                         <div className="flex-1 min-w-0">
                           <p className="text-sm leading-relaxed break-words">
-                            <span className="font-semibold text-white">{comment.author_name}</span>
-                            {' '}
+                            <span className="font-semibold text-white">
+                              {comment.author_name}
+                            </span>{' '}
                             <span className="text-zinc-200">{comment.content}</span>
                           </p>
                           <p className="text-[10px] text-zinc-500 mt-0.5">
@@ -1133,9 +1357,12 @@ function PortfolioFeedViewer({
       {showDeleteConfirm && (
         <div className="fixed inset-0 z-[170] bg-black/70 flex items-center justify-center p-4">
           <div className="bg-zinc-900 rounded-2xl p-6 max-w-sm w-full border border-zinc-700 shadow-2xl">
-            <h3 className="text-white font-bold text-lg mb-2">Supprimer cette publication ?</h3>
+            <h3 className="text-white font-bold text-lg mb-2">
+              Supprimer cette publication ?
+            </h3>
             <p className="text-zinc-400 text-sm mb-4">
-              Cette action est irréversible. Les likes et vues sont conservés dans l'historique.
+              Cette action est irréversible. Les likes et vues sont conservés dans
+              l'historique.
             </p>
             <div className="flex gap-3">
               <button
@@ -1166,7 +1393,9 @@ function PortfolioFeedViewer({
   );
 }
 
-// ── Composant principal ──
+// ═══════════════════════════════════════════════════════════════════
+// 🔥 COMPOSANT PRINCIPAL
+// ═══════════════════════════════════════════════════════════════════
 export default function SalonProfile({ userId }: SalonProfileProps) {
   const [profile, setProfile] = useState<Profile | null>(null);
   const [profileLoading, setProfileLoading] = useState(true);
@@ -1175,13 +1404,15 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
     following: 0,
     likes: 0,
     totalReviews: 0,
-    averageRating: 0
+    averageRating: 0,
   });
 
   const [stories, setStories] = useState<Story[]>([]);
   const [uploadingStories, setUploadingStories] = useState(false);
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
-  const [filePreviews, setFilePreviews] = useState<{ file: File; preview: string; type: 'image' | 'video' }[]>([]);
+  const [filePreviews, setFilePreviews] = useState<
+    { file: File; preview: string; type: 'image' | 'video' }[]
+  >([]);
   const [uploadProgress, setUploadProgress] = useState(0);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isUploadingFromGallery, setIsUploadingFromGallery] = useState(false);
@@ -1247,59 +1478,41 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
     return promise;
   }, []);
 
-  const getProfileId = useCallback(async (uid: string): Promise<string | null> => {
-    const p = await ensureProfile(uid);
-    return p?.id || null;
-  }, [ensureProfile]);
+  const getProfileId = useCallback(
+    async (uid: string): Promise<string | null> => {
+      const p = await ensureProfile(uid);
+      return p?.id || null;
+    },
+    [ensureProfile]
+  );
+
+  const closeEditing = useCallback(() => {
+    setIsEditing(false);
+    setEditAvatarFile(null);
+    setEditAvatarPreview(null);
+  }, []);
+
+  const cancelPreview = useCallback(() => {
+    setFilePreviews((prev) => {
+      prev.forEach((p) => URL.revokeObjectURL(p.preview));
+      return [];
+    });
+    setShowPreviewModal(false);
+    setSelectedFiles([]);
+  }, []);
 
   // ═══════════════════════════════════════════════════════════════
-  // 🔥 NAVIGATION STACK
+  // 🔥 NAVIGATION STACK (ordre : du plus profond au moins profond)
   // ═══════════════════════════════════════════════════════════════
 
   useEffect(() => {
-    if (!isEditing) return;
-    const handle = navStack.push('SalonProfile-Edit', () => {
-      setIsEditing(false);
+    if (!showPreviewModal) return;
+    const handle = navStack.push('SalonProfile-PreviewModal', () => {
+      cancelPreview();
       return true;
     });
     return () => handle.pop();
-  }, [isEditing]);
-
-  useEffect(() => {
-    if (!showPortfolioManager) return;
-    const handle = navStack.push('SalonProfile-PortfolioManager', () => {
-      setShowPortfolioManager(false);
-      return true;
-    });
-    return () => handle.pop();
-  }, [showPortfolioManager]);
-
-  useEffect(() => {
-    if (!portfolioDeleteConfirm) return;
-    const handle = navStack.push('SalonProfile-PortfolioDeleteConfirm', () => {
-      setPortfolioDeleteConfirm(null);
-      return true;
-    });
-    return () => handle.pop();
-  }, [portfolioDeleteConfirm]);
-
-  useEffect(() => {
-    if (!showFeedViewer) return;
-    const handle = navStack.push('SalonProfile-Feed', () => {
-      setShowFeedViewer(false);
-      return true;
-    });
-    return () => handle.pop();
-  }, [showFeedViewer]);
-
-  useEffect(() => {
-    if (!showStoryViewer) return;
-    const handle = navStack.push('SalonProfile-StoryViewer', () => {
-      setShowStoryViewer(false);
-      return true;
-    });
-    return () => handle.pop();
-  }, [showStoryViewer]);
+  }, [showPreviewModal, cancelPreview]);
 
   useEffect(() => {
     if (!showLocationEditor) return;
@@ -1311,13 +1524,49 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
   }, [showLocationEditor]);
 
   useEffect(() => {
-    if (!showPreviewModal) return;
-    const handle = navStack.push('SalonProfile-PreviewModal', () => {
-      setShowPreviewModal(false);
+    if (!showStoryViewer) return;
+    const handle = navStack.push('SalonProfile-StoryViewer', () => {
+      setShowStoryViewer(false);
       return true;
     });
     return () => handle.pop();
-  }, [showPreviewModal]);
+  }, [showStoryViewer]);
+
+  useEffect(() => {
+    if (!showFeedViewer) return;
+    const handle = navStack.push('SalonProfile-Feed', () => {
+      setShowFeedViewer(false);
+      return true;
+    });
+    return () => handle.pop();
+  }, [showFeedViewer]);
+
+  useEffect(() => {
+    if (!portfolioDeleteConfirm) return;
+    const handle = navStack.push('SalonProfile-PortfolioDeleteConfirm', () => {
+      setPortfolioDeleteConfirm(null);
+      return true;
+    });
+    return () => handle.pop();
+  }, [portfolioDeleteConfirm]);
+
+  useEffect(() => {
+    if (!showPortfolioManager) return;
+    const handle = navStack.push('SalonProfile-PortfolioManager', () => {
+      setShowPortfolioManager(false);
+      return true;
+    });
+    return () => handle.pop();
+  }, [showPortfolioManager]);
+
+  useEffect(() => {
+    if (!isEditing) return;
+    const handle = navStack.push('SalonProfile-Edit', () => {
+      closeEditing();
+      return true;
+    });
+    return () => handle.pop();
+  }, [isEditing, closeEditing]);
 
   useEffect(() => {
     if (showFeedViewer) return;
@@ -1356,7 +1605,7 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
           address: profileData.address || '',
           latitude: profileData.latitude || 0,
           longitude: profileData.longitude || 0,
-          phone: profileData.phone || ''
+          phone: profileData.phone || '',
         });
         setEditName(profileData.full_name || 'Mon Salon');
         setEditDescription(profileData.description || '');
@@ -1390,7 +1639,11 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
         setStories(data);
 
         data
-          .filter((s: any) => s.media_type === 'video' || s.image_url?.match(/\.(mp4|webm|mov|avi)$/i))
+          .filter(
+            (s: any) =>
+              s.media_type === 'video' ||
+              s.image_url?.match(/\.(mp4|webm|mov|avi)$/i)
+          )
           .forEach(async (s: any) => {
             const key = `story:${s.id}`;
             if (thumbJobsRef.current.has(key)) return;
@@ -1471,16 +1724,18 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
         .select('rating')
         .eq('profile_id', profileId);
 
-      const avgRating = reviews && reviews.length > 0
-        ? reviews.reduce((sum: number, r: any) => sum + r.rating, 0) / reviews.length
-        : 0;
+      const avgRating =
+        reviews && reviews.length > 0
+          ? reviews.reduce((sum: number, r: any) => sum + r.rating, 0) /
+            reviews.length
+          : 0;
 
       setSalonStats({
         followers: followersCount || 0,
         following: followingCount || 0,
         likes: totalLikesCount,
         totalReviews: reviews?.length || 0,
-        averageRating: avgRating
+        averageRating: avgRating,
       });
     } catch (err) {
       console.error('Erreur chargement stats:', err);
@@ -1575,94 +1830,107 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
     }
   }, [userId, getProfileId]);
 
-  const handlePortfolioUpload = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0 || !userId) return;
+  const handlePortfolioUpload = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const files = e.target.files;
+      if (!files || files.length === 0 || !userId) return;
 
-    const profileId = await getProfileId(userId);
-    if (!profileId) {
-      alert('Profil introuvable');
-      return;
-    }
+      const profileId = await getProfileId(userId);
+      if (!profileId) {
+        alert('Profil introuvable');
+        return;
+      }
 
-    setUploadingPortfolio(true);
-    try {
-      const uploaded: any[] = [];
+      setUploadingPortfolio(true);
+      try {
+        const uploaded: any[] = [];
 
-      for (const file of Array.from(files)) {
-        if (!file.type.startsWith('image/') && !file.type.startsWith('video/')) continue;
-        if (file.size > 50 * 1024 * 1024) {
-          alert(`${file.name} dépasse 50 Mo`);
-          continue;
+        for (const file of Array.from(files)) {
+          if (!file.type.startsWith('image/') && !file.type.startsWith('video/'))
+            continue;
+          if (file.size > 50 * 1024 * 1024) {
+            alert(`${file.name} dépasse 50 Mo`);
+            continue;
+          }
+
+          const ext = file.name.split('.').pop();
+          const fileName = `portfolio/${userId}/${Date.now()}_${Math.random()
+            .toString(36)
+            .slice(2, 8)}.${ext}`;
+
+          const { error: upErr } = await supabase.storage
+            .from('public-media')
+            .upload(fileName, file, { cacheControl: '3600', upsert: false });
+
+          if (upErr) throw upErr;
+
+          const { data: urlData } = supabase.storage
+            .from('public-media')
+            .getPublicUrl(fileName);
+
+          uploaded.push({
+            profile_id: profileId,
+            user_id: userId,
+            image_url: urlData.publicUrl,
+            media_type: file.type.startsWith('video/') ? 'video' : 'image',
+            caption: '',
+            like_count: 0,
+            comment_count: 0,
+            view_count: 0,
+          });
         }
 
-        const ext = file.name.split('.').pop();
-        const fileName = `portfolio/${userId}/${Date.now()}_${Math.random().toString(36).slice(2, 8)}.${ext}`;
+        if (uploaded.length > 0) {
+          const { error: insertError } = await supabase
+            .from('portfolio_posts')
+            .insert(uploaded);
 
-        const { error: upErr } = await supabase.storage
-          .from('public-media')
-          .upload(fileName, file, { cacheControl: '3600', upsert: false });
+          if (insertError) throw insertError;
 
-        if (upErr) throw upErr;
-
-        const { data: urlData } = supabase.storage
-          .from('public-media')
-          .getPublicUrl(fileName);
-
-        uploaded.push({
-          profile_id: profileId,
-          user_id: userId,
-          image_url: urlData.publicUrl,
-          media_type: file.type.startsWith('video/') ? 'video' : 'image',
-          caption: '',
-          like_count: 0,
-          comment_count: 0,
-          view_count: 0,
-        });
+          await loadPortfolio();
+          await loadStats();
+          alert(
+            `✅ ${uploaded.length} publication${
+              uploaded.length > 1 ? 's' : ''
+            } ajoutée${uploaded.length > 1 ? 's' : ''} !`
+          );
+        }
+      } catch (err) {
+        console.error('Erreur upload portfolio:', err);
+        alert("Erreur lors de l'upload");
+      } finally {
+        setUploadingPortfolio(false);
+        if (e.target) e.target.value = '';
       }
+    },
+    [userId, getProfileId, loadPortfolio, loadStats]
+  );
 
-      if (uploaded.length > 0) {
-        const { error: insertError } = await supabase
+  const handleDeletePortfolioPost = useCallback(
+    async (postId: string, imageUrl: string) => {
+      try {
+        const { error } = await supabase
           .from('portfolio_posts')
-          .insert(uploaded);
+          .delete()
+          .eq('id', postId);
 
-        if (insertError) throw insertError;
+        if (error) throw error;
 
-        await loadPortfolio();
+        const path = storagePathFromUrl(imageUrl);
+        if (path) {
+          await supabase.storage.from('public-media').remove([path]).catch(() => {});
+        }
+
+        setPortfolioPosts((prev) => prev.filter((p) => p.id !== postId));
+        setPortfolioDeleteConfirm(null);
         await loadStats();
-        alert(`✅ ${uploaded.length} publication${uploaded.length > 1 ? 's' : ''} ajoutée${uploaded.length > 1 ? 's' : ''} !`);
+      } catch (err) {
+        console.error('Erreur suppression:', err);
+        alert('Erreur lors de la suppression');
       }
-    } catch (err) {
-      console.error('Erreur upload portfolio:', err);
-      alert('Erreur lors de l\'upload');
-    } finally {
-      setUploadingPortfolio(false);
-      if (e.target) e.target.value = '';
-    }
-  }, [userId, getProfileId, loadPortfolio, loadStats]);
-
-  const handleDeletePortfolioPost = useCallback(async (postId: string, imageUrl: string) => {
-    try {
-      const { error } = await supabase
-        .from('portfolio_posts')
-        .delete()
-        .eq('id', postId);
-
-      if (error) throw error;
-
-      const path = storagePathFromUrl(imageUrl);
-      if (path) {
-        await supabase.storage.from('public-media').remove([path]).catch(() => {});
-      }
-
-      setPortfolioPosts((prev) => prev.filter((p) => p.id !== postId));
-      setPortfolioDeleteConfirm(null);
-      await loadStats();
-    } catch (err) {
-      console.error('Erreur suppression:', err);
-      alert('Erreur lors de la suppression');
-    }
-  }, [loadStats]);
+    },
+    [loadStats]
+  );
 
   const uploadSelectedStories = useCallback(async () => {
     if (selectedFiles.length === 0 || !userId) return;
@@ -1688,7 +1956,7 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
           .from('public-media')
           .upload(fileName, file, {
             cacheControl: '3600',
-            upsert: true
+            upsert: true,
           });
 
         if (uploadError) throw uploadError;
@@ -1710,7 +1978,7 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
           media_type: mediaType,
           view_count: 0,
           like_count: 0,
-          is_active: true
+          is_active: true,
         };
       });
 
@@ -1751,7 +2019,14 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
         setUploadStatus('');
       }, 2000);
     }
-  }, [selectedFiles, filePreviews, userId, getProfileId, refreshStories, loadStats]);
+  }, [
+    selectedFiles,
+    filePreviews,
+    userId,
+    getProfileId,
+    refreshStories,
+    loadStats,
+  ]);
 
   const handleSaveProfile = async () => {
     if (!userId || !profile) return;
@@ -1770,7 +2045,7 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
         full_name: newName,
         salon_name: newName,
         description: newDescription,
-        updated_at: new Date().toISOString()
+        updated_at: new Date().toISOString(),
       };
 
       let avatarUrl = profile.avatar_url;
@@ -1784,7 +2059,7 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
           .from('public-media')
           .upload(fileName, editAvatarFile, {
             cacheControl: '3600',
-            upsert: true
+            upsert: true,
           });
 
         if (uploadError) throw uploadError;
@@ -1813,7 +2088,7 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
         full_name: newName,
         salon_name: newName,
         description: newDescription,
-        avatar_url: avatarUrl
+        avatar_url: avatarUrl,
       });
 
       setIsEditing(false);
@@ -1852,13 +2127,13 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
       newPreviews.push({
         file,
         preview: URL.createObjectURL(file),
-        type: isVideo ? 'video' : 'image'
+        type: isVideo ? 'video' : 'image',
       });
     }
 
     if (newFiles.length > 0) {
-      setSelectedFiles(prev => [...prev, ...newFiles]);
-      setFilePreviews(prev => [...prev, ...newPreviews]);
+      setSelectedFiles((prev) => [...prev, ...newFiles]);
+      setFilePreviews((prev) => [...prev, ...newPreviews]);
       setShowPreviewModal(true);
     }
 
@@ -1875,19 +2150,12 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
   };
 
   const removePreviewFile = (index: number) => {
-    setFilePreviews(prev => {
+    setFilePreviews((prev) => {
       const removed = prev[index];
       if (removed) URL.revokeObjectURL(removed.preview);
       return prev.filter((_, idx) => idx !== index);
     });
-    setSelectedFiles(prev => prev.filter((_, idx) => idx !== index));
-  };
-
-  const cancelPreview = () => {
-    filePreviews.forEach((p) => URL.revokeObjectURL(p.preview));
-    setShowPreviewModal(false);
-    setFilePreviews([]);
-    setSelectedFiles([]);
+    setSelectedFiles((prev) => prev.filter((_, idx) => idx !== index));
   };
 
   const handleStoryDeleted = async () => {
@@ -1930,30 +2198,30 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
     fileInputRef.current?.click();
   };
 
-  const closeEditing = () => {
-    setIsEditing(false);
-    setEditAvatarFile(null);
-    setEditAvatarPreview(null);
-  };
+  const handlePostDeleted = useCallback(
+    (postId: string) => {
+      setPortfolioPosts((prev) => {
+        const newList = prev.filter((p) => p.id !== postId);
+        if (newList.length === 0) {
+          setShowFeedViewer(false);
+        } else if (feedViewerIndex >= newList.length) {
+          setFeedViewerIndex(newList.length - 1);
+        }
+        return newList;
+      });
+      loadStats();
+    },
+    [feedViewerIndex, loadStats]
+  );
 
-  const handlePostDeleted = useCallback((postId: string) => {
-    setPortfolioPosts(prev => {
-      const newList = prev.filter(p => p.id !== postId);
-      if (newList.length === 0) {
-        setShowFeedViewer(false);
-      } else if (feedViewerIndex >= newList.length) {
-        setFeedViewerIndex(newList.length - 1);
-      }
-      return newList;
-    });
-    loadStats();
-  }, [feedViewerIndex, loadStats]);
-
-  const handlePostUpdated = useCallback((postId: string, updates: Partial<PortfolioPost>) => {
-    setPortfolioPosts(prev => prev.map(p =>
-      p.id === postId ? { ...p, ...updates } : p
-    ));
-  }, []);
+  const handlePostUpdated = useCallback(
+    (postId: string, updates: Partial<PortfolioPost>) => {
+      setPortfolioPosts((prev) =>
+        prev.map((p) => (p.id === postId ? { ...p, ...updates } : p))
+      );
+    },
+    []
+  );
 
   useEffect(() => {
     const interval = setInterval(() => {
@@ -1985,7 +2253,9 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
           onClose={() => setShowLocationEditor(false)}
           onSaved={(lat: number, lng: number, address?: string) => {
             setProfile((prev) =>
-              prev ? { ...prev, latitude: lat, longitude: lng, address: address || prev.address } : prev
+              prev
+                ? { ...prev, latitude: lat, longitude: lng, address: address || prev.address }
+                : prev
             );
           }}
         />
@@ -2026,9 +2296,15 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
 
   if (isEditing) {
     return (
-      <div translate="no" className="bg-zinc-900 border border-zinc-700 rounded-2xl overflow-hidden mb-4">
+      <div
+        translate="no"
+        className="bg-zinc-900 border border-zinc-700 rounded-2xl overflow-hidden mb-4"
+      >
         <div className="p-3 border-b border-zinc-800 flex items-center gap-2">
-          <button onClick={closeEditing} className="text-zinc-400 hover:text-white transition">
+          <button
+            onClick={closeEditing}
+            className="text-zinc-400 hover:text-white transition"
+          >
             <ChevronLeft className="w-5 h-5" />
           </button>
           <h2 className="text-white font-bold text-base">Modifier le profil</h2>
@@ -2036,10 +2312,17 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
 
         <div className="p-3 space-y-4">
           <div className="flex items-center gap-3">
-            <div onClick={handleAvatarClick} className="relative cursor-pointer group flex-shrink-0">
+            <div
+              onClick={handleAvatarClick}
+              className="relative cursor-pointer group flex-shrink-0"
+            >
               <div className="w-16 h-16 rounded-full bg-zinc-800 border-2 border-zinc-700 overflow-hidden">
                 {editAvatarPreview ? (
-                  <img src={editAvatarPreview} alt="Nouvel avatar" className="w-full h-full object-cover" />
+                  <img
+                    src={editAvatarPreview}
+                    alt="Nouvel avatar"
+                    className="w-full h-full object-cover"
+                  />
                 ) : profile.avatar_url ? (
                   <img
                     src={profile.avatar_url}
@@ -2125,8 +2408,10 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
   const videos = portfolioPosts.filter((p) => p.media_type === 'video');
 
   return (
-    <div translate="no" className="bg-zinc-900 border border-zinc-700 rounded-2xl overflow-hidden mb-4">
-      {/* En-tête compact */}
+    <div
+      translate="no"
+      className="bg-zinc-900 border border-zinc-700 rounded-2xl overflow-hidden mb-4"
+    >
       <div className="flex items-center gap-3 p-3">
         <div className="relative flex-shrink-0">
           <div className="w-14 h-14 rounded-full overflow-hidden bg-zinc-800 border-2 border-zinc-700">
@@ -2149,8 +2434,12 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
         </div>
 
         <div className="flex-1 min-w-0">
-          <h2 className="text-white font-bold text-base truncate">{profile.salon_name || profile.full_name}</h2>
-          <p className="text-zinc-400 text-xs truncate">{profile.phone || 'Téléphone non renseigné'}</p>
+          <h2 className="text-white font-bold text-base truncate">
+            {profile.salon_name || profile.full_name}
+          </h2>
+          <p className="text-zinc-400 text-xs truncate">
+            {profile.phone || 'Téléphone non renseigné'}
+          </p>
           {hasLocation && profile.address && (
             <p className="text-zinc-500 text-[10px] truncate flex items-center gap-1 mt-0.5">
               <MapPin className="w-3 h-3 text-emerald-400 flex-shrink-0" />
@@ -2170,15 +2459,20 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
         </div>
       </div>
 
-      {/* Stats */}
       <div className="flex items-center gap-3 px-3 py-2 border-y border-zinc-800 text-xs">
-        <span className="text-zinc-400"><b className="text-white">{salonStats.followers}</b> abonnés</span>
-        <span className="text-zinc-400"><b className="text-white">{salonStats.following}</b> suivis</span>
+        <span className="text-zinc-400">
+          <b className="text-white">{salonStats.followers}</b> abonnés
+        </span>
+        <span className="text-zinc-400">
+          <b className="text-white">{salonStats.following}</b> suivis
+        </span>
         <span className="text-zinc-400 flex items-center gap-0.5">
           <Star className="w-3 h-3 text-yellow-400 fill-yellow-400" />
           <b className="text-white">{salonStats.averageRating.toFixed(1)}</b>
         </span>
-        <span className="text-zinc-400"><b className="text-white">{salonStats.totalReviews}</b> avis</span>
+        <span className="text-zinc-400">
+          <b className="text-white">{salonStats.totalReviews}</b> avis
+        </span>
         <span className="text-zinc-400 flex items-center gap-0.5">
           <Heart className="w-3 h-3 text-red-400 fill-red-400" />
           <b className="text-white">{salonStats.likes}</b>
@@ -2186,7 +2480,9 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
       </div>
 
       {profile.description && (
-        <p className="text-zinc-400 text-xs px-3 py-2 line-clamp-2">{profile.description}</p>
+        <p className="text-zinc-400 text-xs px-3 py-2 line-clamp-2">
+          {profile.description}
+        </p>
       )}
 
       <div className="flex gap-2 px-3 pb-3">
@@ -2213,7 +2509,6 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
         )}
       </div>
 
-      {/* Stories */}
       {stories.length > 0 && (
         <div className="px-3 pb-3">
           <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-none">
@@ -2238,7 +2533,11 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
                       </div>
                     )
                   ) : (
-                    <img src={story.image_url} alt="" className="w-full h-full object-cover" />
+                    <img
+                      src={story.image_url}
+                      alt=""
+                      className="w-full h-full object-cover"
+                    />
                   )}
 
                   {isVideoStory && (
@@ -2260,25 +2559,30 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
         </div>
       )}
 
-      {/* Vidéos */}
       {videos.length > 0 && (
         <div className="px-3 pb-3">
           <div className="grid grid-cols-4 gap-1">
             {videos.map((post) => {
               const poster = videoThumbnails[`post:${post.id}`];
-              const postIndex = portfolioPosts.findIndex(p => p.id === post.id);
+              const postIndex = portfolioPosts.findIndex((p) => p.id === post.id);
 
               return (
                 <button
                   key={post.id}
                   onClick={() => {
+                    savedScrollYRef.current = window.scrollY;
                     setFeedViewerIndex(postIndex >= 0 ? postIndex : 0);
                     setShowFeedViewer(true);
                   }}
                   className="relative aspect-square bg-zinc-800 rounded-lg overflow-hidden"
                 >
                   {poster ? (
-                    <img src={poster} alt="" className="w-full h-full object-cover" loading="lazy" />
+                    <img
+                      src={poster}
+                      alt=""
+                      className="w-full h-full object-cover"
+                      loading="lazy"
+                    />
                   ) : (
                     <div className="w-full h-full bg-gradient-to-br from-zinc-800 to-zinc-900 flex items-center justify-center">
                       <Play className="w-5 h-5 text-white/60 fill-white/60" />
@@ -2307,7 +2611,6 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
         </div>
       )}
 
-      {/* Photos masquées par défaut */}
       {photos.length > 0 && (
         <div className="px-3 pb-3">
           {!photosRevealed ? (
@@ -2331,9 +2634,7 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
           ) : (
             <div>
               <div className="flex items-center justify-between mb-2">
-                <p className="text-zinc-400 text-xs">
-                  Photos ({photos.length})
-                </p>
+                <p className="text-zinc-400 text-xs">Photos ({photos.length})</p>
                 <button
                   onClick={() => setPhotosRevealed(false)}
                   className="flex items-center gap-1 text-[10px] text-zinc-500 hover:text-white transition"
@@ -2343,17 +2644,23 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
               </div>
               <div className="grid grid-cols-4 gap-1">
                 {photos.map((post) => {
-                  const postIndex = portfolioPosts.findIndex(p => p.id === post.id);
+                  const postIndex = portfolioPosts.findIndex((p) => p.id === post.id);
                   return (
                     <button
                       key={post.id}
                       onClick={() => {
+                        savedScrollYRef.current = window.scrollY;
                         setFeedViewerIndex(postIndex >= 0 ? postIndex : 0);
                         setShowFeedViewer(true);
                       }}
                       className="relative aspect-square bg-zinc-800 rounded-lg overflow-hidden"
                     >
-                      <img src={post.image_url} alt="" className="w-full h-full object-cover" loading="lazy" />
+                      <img
+                        src={post.image_url}
+                        alt=""
+                        className="w-full h-full object-cover"
+                        loading="lazy"
+                      />
                       <div className="absolute bottom-0.5 left-1 flex items-center gap-0.5 text-white text-[8px] drop-shadow">
                         <Heart className="w-2 h-2 fill-white" />
                         {post.like_count || 0}
@@ -2376,14 +2683,20 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
           <div className="bg-zinc-900 rounded-2xl max-w-md w-full p-5 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex justify-between items-center">
               <h3 className="text-white font-bold">Aperçu ({filePreviews.length})</h3>
-              <button onClick={cancelPreview} className="text-zinc-400 hover:text-white">
+              <button
+                onClick={cancelPreview}
+                className="text-zinc-400 hover:text-white"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
 
             <div className="grid grid-cols-2 gap-2 max-h-[50vh] overflow-y-auto">
               {filePreviews.map((fp, i) => (
-                <div key={i} className="relative aspect-square rounded-lg overflow-hidden bg-zinc-800">
+                <div
+                  key={i}
+                  className="relative aspect-square rounded-lg overflow-hidden bg-zinc-800"
+                >
                   {fp.type === 'video' ? (
                     <video src={fp.preview} className="w-full h-full object-cover" muted />
                   ) : (
@@ -2412,7 +2725,9 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
       {isUploadingFromGallery && (
         <div className="fixed inset-0 z-[130] bg-black/90 flex items-center justify-center p-4">
           <div className="bg-zinc-900 rounded-2xl p-6 max-w-sm w-full space-y-4">
-            <h3 className="text-white font-bold text-center">{uploadStatus || 'Upload en cours...'}</h3>
+            <h3 className="text-white font-bold text-center">
+              {uploadStatus || 'Upload en cours...'}
+            </h3>
             <div className="h-2 bg-zinc-800 rounded-full overflow-hidden">
               <div
                 className="h-full bg-emerald-500 transition-all"
@@ -2439,8 +2754,13 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
         <div className="fixed inset-0 z-[120] bg-black/90 flex items-center justify-center p-4">
           <div className="bg-zinc-900 rounded-2xl max-w-md w-full p-5 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="flex justify-between items-center">
-              <h3 className="text-white font-bold">Portfolio ({portfolioPosts.length})</h3>
-              <button onClick={() => setShowPortfolioManager(false)} className="text-zinc-400 hover:text-white">
+              <h3 className="text-white font-bold">
+                Portfolio ({portfolioPosts.length})
+              </h3>
+              <button
+                onClick={() => setShowPortfolioManager(false)}
+                className="text-zinc-400 hover:text-white"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
@@ -2469,51 +2789,62 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
               )}
             </button>
 
-            {portfolioPosts.filter(p => p.media_type === 'video').length > 0 && (
+            {portfolioPosts.filter((p) => p.media_type === 'video').length > 0 && (
               <div>
                 <p className="text-zinc-400 text-xs mb-1">Vidéos</p>
                 <div className="grid grid-cols-3 gap-2">
-                  {portfolioPosts.filter(p => p.media_type === 'video').map((post) => {
-                    const poster = videoThumbnails[`post:${post.id}`];
-                    return (
-                      <div key={post.id} className="relative aspect-square bg-zinc-800 rounded-lg overflow-hidden">
-                        {poster ? (
-                          <img src={poster} alt="" className="w-full h-full object-cover" />
-                        ) : (
-                          <div className="w-full h-full bg-gradient-to-br from-zinc-800 to-zinc-900 flex items-center justify-center">
-                            <Play className="w-7 h-7 text-white/60 fill-white/60" />
-                          </div>
-                        )}
-                        <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                          <div className="w-7 h-7 rounded-full bg-black/50 flex items-center justify-center">
-                            <Play className="w-3.5 h-3.5 fill-white text-white ml-0.5" />
-                          </div>
-                        </div>
-                        <div className="absolute bottom-1 left-1 flex items-center gap-0.5 text-white text-[9px] drop-shadow">
-                          <Eye className="w-2.5 h-2.5" />
-                          {post.view_count || 0}
-                        </div>
-                        <button
-                          onClick={() => setPortfolioDeleteConfirm(post.id)}
-                          className="absolute top-1 right-1 bg-red-500 rounded-full p-1 z-10"
+                  {portfolioPosts
+                    .filter((p) => p.media_type === 'video')
+                    .map((post) => {
+                      const poster = videoThumbnails[`post:${post.id}`];
+                      return (
+                        <div
+                          key={post.id}
+                          className="relative aspect-square bg-zinc-800 rounded-lg overflow-hidden"
                         >
-                          <Trash2 className="w-3 h-3 text-white" />
-                        </button>
-                      </div>
-                    );
-                  })}
+                          {poster ? (
+                            <img
+                              src={poster}
+                              alt=""
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <div className="w-full h-full bg-gradient-to-br from-zinc-800 to-zinc-900 flex items-center justify-center">
+                              <Play className="w-7 h-7 text-white/60 fill-white/60" />
+                            </div>
+                          )}
+                          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                            <div className="w-7 h-7 rounded-full bg-black/50 flex items-center justify-center">
+                              <Play className="w-3.5 h-3.5 fill-white text-white ml-0.5" />
+                            </div>
+                          </div>
+                          <div className="absolute bottom-1 left-1 flex items-center gap-0.5 text-white text-[9px] drop-shadow">
+                            <Eye className="w-2.5 h-2.5" />
+                            {post.view_count || 0}
+                          </div>
+                          <button
+                            onClick={() => setPortfolioDeleteConfirm(post.id)}
+                            className="absolute top-1 right-1 bg-red-500 rounded-full p-1 z-10"
+                          >
+                            <Trash2 className="w-3 h-3 text-white" />
+                          </button>
+                        </div>
+                      );
+                    })}
                 </div>
               </div>
             )}
 
-            {portfolioPosts.filter(p => p.media_type !== 'video').length > 0 && (
+            {portfolioPosts.filter((p) => p.media_type !== 'video').length > 0 && (
               <div>
                 <div className="flex items-center justify-between mb-1">
                   <p className="text-zinc-400 text-xs">
-                    Photos ({portfolioPosts.filter(p => p.media_type !== 'video').length})
+                    Photos ({portfolioPosts.filter((p) => p.media_type !== 'video').length})
                   </p>
                   <button
-                    onClick={() => setPortfolioManagerPhotosRevealed(v => !v)}
+                    onClick={() =>
+                      setPortfolioManagerPhotosRevealed((v) => !v)
+                    }
                     className="flex items-center gap-1 text-[10px] text-emerald-400 hover:underline"
                   >
                     {portfolioManagerPhotosRevealed ? (
@@ -2534,27 +2865,38 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
                     className="w-full flex items-center justify-between bg-zinc-800 hover:bg-zinc-700 rounded-xl px-3 py-2.5"
                   >
                     <span className="text-white text-xs font-semibold">
-                      Afficher les {portfolioPosts.filter(p => p.media_type !== 'video').length} photo(s)
+                      Afficher les{' '}
+                      {portfolioPosts.filter((p) => p.media_type !== 'video').length}{' '}
+                      photo(s)
                     </span>
                     <ChevronRight className="w-4 h-4 text-zinc-400" />
                   </button>
                 ) : (
                   <div className="grid grid-cols-3 gap-2">
-                    {portfolioPosts.filter(p => p.media_type !== 'video').map((post) => (
-                      <div key={post.id} className="relative aspect-square bg-zinc-800 rounded-lg overflow-hidden">
-                        <img src={post.image_url} alt="" className="w-full h-full object-cover" />
-                        <div className="absolute bottom-1 left-1 flex items-center gap-0.5 text-white text-[9px] drop-shadow">
-                          <Eye className="w-2.5 h-2.5" />
-                          {post.view_count || 0}
-                        </div>
-                        <button
-                          onClick={() => setPortfolioDeleteConfirm(post.id)}
-                          className="absolute top-1 right-1 bg-red-500 rounded-full p-1 z-10"
+                    {portfolioPosts
+                      .filter((p) => p.media_type !== 'video')
+                      .map((post) => (
+                        <div
+                          key={post.id}
+                          className="relative aspect-square bg-zinc-800 rounded-lg overflow-hidden"
                         >
-                          <Trash2 className="w-3 h-3 text-white" />
-                        </button>
-                      </div>
-                    ))}
+                          <img
+                            src={post.image_url}
+                            alt=""
+                            className="w-full h-full object-cover"
+                          />
+                          <div className="absolute bottom-1 left-1 flex items-center gap-0.5 text-white text-[9px] drop-shadow">
+                            <Eye className="w-2.5 h-2.5" />
+                            {post.view_count || 0}
+                          </div>
+                          <button
+                            onClick={() => setPortfolioDeleteConfirm(post.id)}
+                            className="absolute top-1 right-1 bg-red-500 rounded-full p-1 z-10"
+                          >
+                            <Trash2 className="w-3 h-3 text-white" />
+                          </button>
+                        </div>
+                      ))}
                   </div>
                 )}
               </div>
@@ -2562,11 +2904,15 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
 
             {portfolioDeleteConfirm && (
               <div className="bg-red-500/10 border border-red-500/30 rounded-xl p-3">
-                <p className="text-red-300 text-sm mb-2">Supprimer cette publication ?</p>
+                <p className="text-red-300 text-sm mb-2">
+                  Supprimer cette publication ?
+                </p>
                 <div className="flex gap-2">
                   <button
                     onClick={() => {
-                      const post = portfolioPosts.find(p => p.id === portfolioDeleteConfirm);
+                      const post = portfolioPosts.find(
+                        (p) => p.id === portfolioDeleteConfirm
+                      );
                       if (post) handleDeletePortfolioPost(post.id, post.image_url);
                     }}
                     className="flex-1 bg-red-600 text-white py-2 rounded-lg text-sm font-semibold"
@@ -2591,7 +2937,17 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
           posts={portfolioPosts}
           initialIndex={Math.min(feedViewerIndex, portfolioPosts.length - 1)}
           profile={profile}
-          onClose={() => setShowFeedViewer(false)}
+          onClose={() => {
+            setShowFeedViewer(false);
+            setTimeout(() => {
+              if (savedScrollYRef.current > 0) {
+                window.scrollTo({
+                  top: savedScrollYRef.current,
+                  behavior: 'instant' as ScrollBehavior,
+                });
+              }
+            }, 50);
+          }}
           onPostDeleted={handlePostDeleted}
           onPostUpdated={handlePostUpdated}
           videoThumbnails={videoThumbnails}

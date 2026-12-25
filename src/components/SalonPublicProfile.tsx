@@ -1,4 +1,3 @@
-
 // src/components/SalonPublicProfile.tsx
 import { useState, useEffect, useCallback, useRef } from 'react';
 import {
@@ -215,6 +214,9 @@ export function SalonPublicProfile({
   const savedScrollYRef = useRef<number>(0);
   const savedProfileTabRef = useRef<'grid' | 'reels'>('grid');
 
+  const observerRef = useRef<IntersectionObserver | null>(null);
+  const itemRefs = useRef<(HTMLDivElement | null)[]>([]);
+
   // ═══════════════════════════════════════════════════════
   // 🔥 NAVIGATION STACK
   // ═══════════════════════════════════════════════════════
@@ -223,12 +225,15 @@ export function SalonPublicProfile({
 
     const handles: { pop: () => void }[] = [];
 
-    handles.push(
-      navStack.push('SalonPublicProfile-Root', () => {
-        onBack();
-        return true;
-      })
-    );
+    if (showComments) {
+      handles.push(
+        navStack.push('SalonPublicProfile-FeedComments', () => {
+          setShowComments(false);
+          setComments([]);
+          return true;
+        })
+      );
+    }
 
     if (feedIndex !== null) {
       handles.push(
@@ -242,25 +247,21 @@ export function SalonPublicProfile({
       );
     }
 
-    if (showComments) {
+    if (showRouteMap) {
       handles.push(
-        navStack.push('SalonPublicProfile-FeedComments', () => {
-          setShowComments(false);
-          setComments([]);
+        navStack.push('SalonPublicProfile-RouteMap', () => {
+          closeRouteMap();
           return true;
         })
       );
     }
 
-    if (showRouteMap) {
-      handles.push(
-        navStack.push('SalonPublicProfile-RouteMap', () => {
-          setShowRouteMap(false);
-          setRouteInfo(null);
-          return true;
-        })
-      );
-    }
+    handles.push(
+      navStack.push('SalonPublicProfile-Root', () => {
+        onBack();
+        return true;
+      })
+    );
 
     return () => {
       handles.forEach((h) => h.pop());
@@ -440,8 +441,7 @@ export function SalonPublicProfile({
         }));
 
         const complete = isSalonComplete(enrichedSalon, postsWithRealCounts);
-        const isOwn =
-          isAuthenticated && currentUserId === enrichedSalon.user_id;
+        const isOwn = isAuthenticated && currentUserId === enrichedSalon.user_id;
 
         if (!complete && !isOwn) {
           setHidden(true);
@@ -509,7 +509,6 @@ export function SalonPublicProfile({
     if (hidden) return;
     if (posts.length === 0) return;
 
-    // 1. PRIORITÉ : index transmis par le feed public.
     if (
       initialPostIndex !== null &&
       initialPostIndex !== undefined &&
@@ -524,7 +523,6 @@ export function SalonPublicProfile({
       return;
     }
 
-    // 2. SOLUTION DE SECOURS : recherche par identifiant.
     if (!initialPostId) return;
 
     const index = posts.findIndex((p) => p.id === initialPostId);
@@ -548,9 +546,7 @@ export function SalonPublicProfile({
         const container = feedRef.current;
         if (!container) return;
 
-        const children = container.querySelectorAll('[data-feed-item]');
-        const target = children[feedIndex] as HTMLElement | undefined;
-
+        const target = itemRefs.current[feedIndex];
         if (target) {
           target.scrollIntoView({
             behavior: 'instant' as ScrollBehavior,
@@ -564,6 +560,54 @@ export function SalonPublicProfile({
     });
 
     return () => cancelAnimationFrame(raf1);
+  }, [feedIndex, hidden]);
+
+  // ═══════════════════════════════════════════════════════
+  // 🔥 INTERSECTION OBSERVER POUR LE FEED (fluide)
+  // ═══════════════════════════════════════════════════════
+  useEffect(() => {
+    if (hidden) return;
+    if (feedIndex === null) return;
+
+    const container = feedRef.current;
+    if (!container) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        let bestEntry: IntersectionObserverEntry | null = null;
+        let bestRatio = 0;
+
+        for (const entry of entries) {
+          if (entry.isIntersecting && entry.intersectionRatio > bestRatio) {
+            bestRatio = entry.intersectionRatio;
+            bestEntry = entry;
+          }
+        }
+
+        if (bestEntry !== null && bestRatio > 0.6) {
+          const idx = Number((bestEntry.target as HTMLElement).dataset.index);
+          if (!isNaN(idx) && idx !== feedIndex) {
+            setFeedIndex(idx);
+            setFeedSoundOn(true);
+          }
+        }
+      },
+      {
+        root: container,
+        threshold: [0, 0.25, 0.5, 0.75, 1],
+      }
+    );
+
+    observerRef.current = observer;
+
+    itemRefs.current.forEach((el) => {
+      if (el) observer.observe(el);
+    });
+
+    return () => {
+      observer.disconnect();
+      observerRef.current = null;
+    };
   }, [feedIndex, hidden]);
 
   // ═══════════════════════════════════════════════════════
@@ -847,8 +891,7 @@ export function SalonPublicProfile({
           .maybeSingle();
 
         if (profile) {
-          authorName =
-            profile.full_name || profile.salon_name || 'Utilisateur';
+          authorName = profile.full_name || profile.salon_name || 'Utilisateur';
           authorAvatar = profile.avatar_url || null;
         }
       } else {
@@ -1231,7 +1274,7 @@ export function SalonPublicProfile({
   const reelsPosts = posts.filter((p) => p.media_type === 'video');
 
   // ═══════════════════════════════════════════════════════════
-  // 🗺️ CARTE ITINÉRAIRE (conteneur isolé, ne couvre pas le profil)
+  // 🗺️ CARTE ITINÉRAIRE
   // ═══════════════════════════════════════════════════════════
   if (showRouteMap) {
     return (
@@ -1305,37 +1348,49 @@ export function SalonPublicProfile({
                     {salon.avatar_url ? (
                       <img
                         src={salon.avatar_url}
-                        alt=""
+                        alt={displayName}
                         className="w-full h-full object-cover"
                       />
                     ) : (
-                      <div className="w-full h-full flex items-center justify-center">
-                        <Scissors className="w-5 h-5 text-white" />
+                      <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-purple-500 to-pink-500">
+                        <span className="text-white text-lg font-bold">
+                          {displayName[0]?.toUpperCase() || 'S'}
+                        </span>
                       </div>
                     )}
                   </div>
                   <div className="flex-1 min-w-0">
-                    <p className="text-white font-semibold text-sm truncate">
+                    <p className="text-white font-bold text-sm truncate">
                       {displayName}
                     </p>
-                    <div className="flex items-center gap-3 mt-0.5">
-                      <span className="flex items-center gap-1 text-emerald-400 text-xs font-bold">
-                        <RouteIcon className="w-3.5 h-3.5" />
-                        {routeInfo.distanceKm.toFixed(1)} km
-                      </span>
-                      <span className="flex items-center gap-1 text-zinc-300 text-xs font-bold">
-                        <Clock className="w-3.5 h-3.5" />
-                        {routeInfo.durationMin < 60
-                          ? `${Math.round(routeInfo.durationMin)} min`
-                          : `${Math.floor(routeInfo.durationMin / 60)} h ${Math.round(
-                              routeInfo.durationMin % 60
-                            )} min`}
-                      </span>
-                    </div>
+                    {salon.address && (
+                      <p className="text-zinc-400 text-xs truncate flex items-center gap-1">
+                        <MapPin className="w-3 h-3 flex-shrink-0" />
+                        {salon.address}
+                      </p>
+                    )}
                   </div>
                 </div>
 
-                <div className="flex gap-2 mt-3">
+                <div className="flex items-center gap-4 mt-3 pt-3 border-t border-zinc-800">
+                  <div className="flex items-center gap-2">
+                    <RouteIcon className="w-4 h-4 text-emerald-400" />
+                    <div>
+                      <p className="text-white font-semibold text-sm">
+                        {routeInfo.distanceKm.toFixed(1)} km
+                      </p>
+                      <p className="text-zinc-500 text-[10px]">Distance</p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Clock className="w-4 h-4 text-emerald-400" />
+                    <div>
+                      <p className="text-white font-semibold text-sm">
+                        {Math.round(routeInfo.durationMin)} min
+                      </p>
+                      <p className="text-zinc-500 text-[10px]">Durée</p>
+                    </div>
+                  </div>
                   <button
                     onClick={() => {
                       window.open(
@@ -1343,22 +1398,20 @@ export function SalonPublicProfile({
                         '_blank'
                       );
                     }}
-                    className="flex-1 bg-white text-black font-semibold py-2.5 rounded-xl text-sm hover:bg-zinc-200 transition"
+                    className="ml-auto bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold px-3 py-2 rounded-lg flex items-center gap-1.5 transition"
                   >
-                    Ouvrir dans Maps
+                    <Navigation className="w-3.5 h-3.5" />
+                    Ouvrir
                   </button>
-                  {canBook && (
-                    <button
-                      onClick={() => {
-                        closeRouteMap();
-                        onBook?.(salon.slug);
-                      }}
-                      className="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-2.5 rounded-xl text-sm transition"
-                    >
-                      Réserver
-                    </button>
-                  )}
                 </div>
+              </div>
+            </div>
+          )}
+
+          {routeError && !routeLoading && (
+            <div className="absolute bottom-4 left-4 right-4 z-10">
+              <div className="bg-red-500/10 border border-red-500/30 rounded-xl p-3 text-center">
+                <p className="text-red-300 text-sm">{routeError}</p>
               </div>
             </div>
           )}
@@ -1368,36 +1421,49 @@ export function SalonPublicProfile({
   }
 
   // ═══════════════════════════════════════════════════════════
-  // 🎬 MODE FEED (TikTok style — photos ET vidéos)
+  // 🔥 FEED VIEWER (style TikTok)
   // ═══════════════════════════════════════════════════════════
-  if (feedIndex !== null) {
+  if (feedIndex !== null && posts[feedIndex]) {
+    const currentPost = posts[feedIndex];
+
     return (
       <div
-        key={`feed-${fromPublicFeed ? 'public' : 'profile'}-${
-          initialPostId || 'none'
-        }`}
         translate="no"
-        className="fixed inset-0 bg-black text-white overflow-hidden"
+        className="fixed inset-0 z-[150] bg-black text-white overflow-hidden"
       >
         <header className="absolute top-0 left-0 right-0 z-40 bg-gradient-to-b from-black/90 to-transparent px-4 pt-4 pb-8 pointer-events-none">
           <div className="flex items-center gap-3 pointer-events-auto">
-            <button
-              onClick={closeFeed}
-              className="p-1 text-white hover:opacity-80"
-            >
+            <button onClick={closeFeed} className="p-1 text-white hover:opacity-80">
               <ChevronLeft className="w-6 h-6" />
             </button>
-            <h1 className="flex-1 font-bold text-base truncate">
-              @{displayName.toLowerCase().replace(/\s/g, '_')}
-            </h1>
-            {canBook && (
-              <button
-                onClick={() => onBook?.(salon.slug)}
-                className="bg-white text-black text-xs font-bold px-3 py-1.5 rounded-full"
-              >
-                Réserver
-              </button>
-            )}
+            <div className="flex-1 min-w-0 flex items-center gap-2">
+              <div className="w-8 h-8 rounded-full overflow-hidden bg-zinc-800 border border-white/20 flex-shrink-0">
+                {salon.avatar_url ? (
+                  <img
+                    src={salon.avatar_url}
+                    alt=""
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  <div className="w-full h-full flex items-center justify-center">
+                    <Scissors className="w-4 h-4 text-white" />
+                  </div>
+                )}
+              </div>
+              <div className="min-w-0">
+                <p className="font-bold text-sm truncate">{displayName}</p>
+                <p className="text-[10px] text-white/60 truncate">
+                  {formatRelativeTime(currentPost.created_at)}
+                </p>
+              </div>
+            </div>
+
+            <button
+              onClick={handleShare}
+              className="p-2 rounded-full hover:bg-white/10 text-white/70 hover:text-white transition flex-shrink-0"
+            >
+              <Share2 className="w-5 h-5" />
+            </button>
           </div>
         </header>
 
@@ -1407,42 +1473,36 @@ export function SalonPublicProfile({
           style={{
             scrollSnapType: 'y mandatory',
             WebkitOverflowScrolling: 'touch',
-          }}
-          onScroll={(e) => {
-            const target = e.currentTarget;
-            const idx = Math.round(target.scrollTop / target.clientHeight);
-            if (idx !== feedIndex && idx >= 0 && idx < posts.length) {
-              setFeedIndex(idx);
-              setFeedSoundOn(true);
-            }
+            scrollBehavior: 'smooth',
           }}
         >
           {posts.map((post, index) => {
-            const isLiked = userLikes.has(post.id);
-            const isVideo = post.media_type === 'video';
+            const postIsVideo = post.media_type === 'video';
             const isActive = index === feedIndex;
             const poster = videoThumbnails[post.id];
 
             return (
               <div
                 key={post.id}
+                ref={(el) => {
+                  itemRefs.current[index] = el;
+                }}
+                data-index={index}
                 data-feed-item
                 className="relative h-full w-full snap-start snap-always flex items-center justify-center"
                 style={{ scrollSnapAlign: 'start', height: '100vh' }}
               >
                 <div className="absolute inset-0 flex items-center justify-center bg-black">
-                  {isVideo ? (
+                  {postIsVideo ? (
                     <TikTokVideo
                       src={post.image_url}
                       active={isActive}
                       soundOn={feedSoundOn}
                       onSoundChange={setFeedSoundOn}
-                      poster={poster}
                       preload={
-                        isActive || index === feedIndex + 1
-                          ? 'auto'
-                          : 'metadata'
+                        isActive || index === feedIndex + 1 ? 'auto' : 'metadata'
                       }
+                      poster={poster}
                     />
                   ) : (
                     <img
@@ -1450,13 +1510,14 @@ export function SalonPublicProfile({
                       alt=""
                       className="max-w-full max-h-full object-contain"
                       loading="lazy"
+                      draggable={false}
                     />
                   )}
                 </div>
 
                 <div className="absolute inset-0 bg-gradient-to-b from-black/40 via-transparent to-black/60 pointer-events-none" />
 
-                {isVideo && (
+                {postIsVideo && isActive && (
                   <button
                     onClick={() => setFeedSoundOn((s) => !s)}
                     className="absolute top-20 right-4 z-30 p-2.5 rounded-full bg-black/50 backdrop-blur-sm text-white active:scale-95"
@@ -1476,10 +1537,10 @@ export function SalonPublicProfile({
                   >
                     <div className="w-12 h-12 rounded-full bg-black/40 backdrop-blur-sm flex items-center justify-center">
                       <Heart
-                        className={`w-7 h-7 transition ${
-                          isLiked
-                            ? 'fill-red-500 text-red-500'
-                            : 'text-white'
+                        className={`w-7 h-7 ${
+                          userLikes.has(post.id)
+                            ? 'text-red-500 fill-red-500'
+                            : 'text-white/70'
                         }`}
                       />
                     </div>
@@ -1503,77 +1564,27 @@ export function SalonPublicProfile({
                     </span>
                   </button>
 
-                  <button
-                    onClick={handleShare}
-                    className="flex flex-col items-center gap-1 active:scale-90 transition"
-                  >
+                  <div className="flex flex-col items-center gap-1">
                     <div className="w-12 h-12 rounded-full bg-black/40 backdrop-blur-sm flex items-center justify-center">
-                      <Share2 className="w-7 h-7 text-white" />
+                      <Eye className="w-7 h-7 text-white/70" />
                     </div>
                     <span className="text-white text-xs font-semibold drop-shadow-lg">
-                      Partager
+                      {post.view_count || 0}
                     </span>
-                  </button>
-
-                  {salon.latitude && salon.longitude && (
-                    <button
-                      onClick={handleStartItinerary}
-                      className="flex flex-col items-center gap-1 active:scale-90 transition"
-                    >
-                      <div className="w-12 h-12 rounded-full bg-black/40 backdrop-blur-sm flex items-center justify-center">
-                        <RouteIcon className="w-7 h-7 text-white" />
-                      </div>
-                      <span className="text-white text-xs font-semibold drop-shadow-lg">
-                        Route
-                      </span>
-                    </button>
-                  )}
+                  </div>
                 </div>
 
                 <div className="absolute left-3 right-20 bottom-6 z-30">
-                  <button
-                    onClick={closeFeed}
-                    className="flex items-center gap-2 mb-2 active:opacity-80 transition text-left"
-                  >
-                    <div className="w-9 h-9 rounded-full overflow-hidden bg-zinc-800 border border-white/20 flex-shrink-0">
-                      {salon.avatar_url ? (
-                        <img
-                          src={salon.avatar_url}
-                          alt=""
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        <div className="w-full h-full flex items-center justify-center">
-                          <Scissors className="w-4 h-4 text-white" />
-                        </div>
-                      )}
-                    </div>
-                    <div className="min-w-0">
-                      <p className="font-bold text-sm text-white drop-shadow-lg truncate">
-                        {displayName}
-                      </p>
-                      <div className="flex items-center gap-1 text-[10px] text-white/80">
-                        <Star className="w-3 h-3 text-yellow-400 fill-yellow-400" />
-                        <span>{(salon.rating || 0).toFixed(1)}</span>
-                        <span>•</span>
-                        <span>{salon.followers_count || 0} abonnés</span>
-                      </div>
-                    </div>
-                  </button>
-
                   {post.caption && (
-                    <p className="text-white text-sm leading-snug drop-shadow-lg line-clamp-2">
+                    <p className="text-white text-sm leading-snug drop-shadow-lg line-clamp-3 mb-1">
                       {post.caption}
                     </p>
                   )}
-
-                  <div className="flex items-center gap-1.5 mt-1.5 text-white/90 text-xs">
+                  <div className="flex items-center gap-1.5 text-white/90 text-xs">
                     <Music className="w-3 h-3" />
                     <span className="drop-shadow-lg truncate">
-                      {post.media_type === 'video'
-                        ? 'Vidéo originale'
-                        : 'Publication'}{' '}
-                      • {formatRelativeTime(post.created_at)}
+                      {post.media_type === 'video' ? 'Vidéo' : 'Photo'} •{' '}
+                      {formatRelativeTime(post.created_at)}
                     </span>
                   </div>
                 </div>
@@ -1586,10 +1597,9 @@ export function SalonPublicProfile({
           })}
         </div>
 
-        {/* MODAL COMMENTAIRES */}
-        {showComments && posts[feedIndex] && (
+        {showComments && currentPost && (
           <div
-            className="fixed inset-0 z-[100] bg-black/70 flex items-end sm:items-center sm:justify-center"
+            className="fixed inset-0 z-[160] bg-black/70 flex items-end sm:items-center sm:justify-center"
             onClick={() => setShowComments(false)}
           >
             <div
@@ -1597,9 +1607,10 @@ export function SalonPublicProfile({
               onClick={(e) => e.stopPropagation()}
             >
               <div className="w-12 h-1 bg-zinc-700 rounded-full mx-auto mt-3 sm:hidden flex-shrink-0" />
-
               <div className="flex items-center justify-between p-4 border-b border-zinc-800 flex-shrink-0">
-                <h3 className="font-bold text-white text-base">Commentaires</h3>
+                <h3 className="font-bold text-white text-base">
+                  Commentaires ({comments.length})
+                </h3>
                 <button
                   onClick={() => setShowComments(false)}
                   className="p-1.5 rounded-full hover:bg-zinc-800 transition"
@@ -1626,14 +1637,11 @@ export function SalonPublicProfile({
                 ) : (
                   <div className="space-y-4">
                     {comments.map((comment) => {
-                      const isMine = isMyComment(comment);
                       const isDeleting = deletingCommentId === comment.id;
+                      const canDelete = isMyComment(comment) || isOwnProfile;
 
                       return (
-                        <div
-                          key={comment.id}
-                          className="flex items-start gap-3 group"
-                        >
+                        <div key={comment.id} className="flex items-start gap-3">
                           <div className="w-9 h-9 rounded-full bg-zinc-800 overflow-hidden flex-shrink-0 border border-zinc-700">
                             {comment.author_avatar ? (
                               <img
@@ -1652,15 +1660,13 @@ export function SalonPublicProfile({
                               <span className="font-semibold text-white">
                                 {comment.author_name}
                               </span>{' '}
-                              <span className="text-zinc-200">
-                                {comment.content}
-                              </span>
+                              <span className="text-zinc-200">{comment.content}</span>
                             </p>
                             <p className="text-[10px] text-zinc-500 mt-0.5">
                               {formatRelativeTime(comment.created_at)}
                             </p>
                           </div>
-                          {isMine && (
+                          {canDelete && (
                             <button
                               onClick={() => handleDeleteComment(comment.id)}
                               disabled={isDeleting}
@@ -1697,14 +1703,13 @@ export function SalonPublicProfile({
                     }}
                     disabled={postingComment}
                     maxLength={500}
-                    autoFocus
                     className="flex-1 min-w-0 bg-zinc-800 border border-zinc-700 rounded-full px-4 py-2.5 text-white text-sm placeholder-zinc-500 focus:outline-none focus:border-zinc-500 transition disabled:opacity-50"
                     style={{ fontSize: '16px' }}
                   />
                   <button
                     onClick={handleAddComment}
                     disabled={!newComment.trim() || postingComment}
-                    className="flex-shrink-0 w-11 h-11 rounded-full bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed transition active:scale-95 flex items-center justify-center shadow-lg shadow-emerald-500/20"
+                    className="flex-shrink-0 w-11 h-11 rounded-full bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed transition active:scale-95 flex items-center justify-center"
                   >
                     {postingComment ? (
                       <Loader2 className="w-5 h-5 text-white animate-spin" />
@@ -1722,443 +1727,276 @@ export function SalonPublicProfile({
   }
 
   // ═══════════════════════════════════════════════════════════
-  // 👤 PAGE PROFIL
+  // 🏠 PROFIL PUBLIC
   // ═══════════════════════════════════════════════════════════
   return (
-    <div translate="no" className="min-h-full bg-black text-white pb-20">
-      <header className="sticky top-0 z-40 bg-black/95 backdrop-blur-md border-b border-zinc-800 flex items-center gap-3 px-4 h-14">
-        <button
-          onClick={onBack}
-          className="p-1 -ml-1 text-white hover:opacity-80"
-        >
-          <ChevronLeft className="w-6 h-6" />
-        </button>
-        <h1 className="flex-1 font-bold text-base truncate">
-          @{displayName.toLowerCase().replace(/\s/g, '_')}
-        </h1>
-        <button
-          onClick={handleShare}
-          className="p-1 text-white hover:opacity-80"
-          title="Partager"
-        >
-          {shareFeedback ? (
-            <Check className="w-5 h-5 text-emerald-400" />
-          ) : (
+    <div translate="no" className="min-h-full bg-black text-white">
+      <div className="sticky top-0 z-30 bg-black/95 backdrop-blur-md border-b border-zinc-800">
+        <div className="flex items-center gap-3 px-4 h-14">
+          <button onClick={onBack} className="p-1 text-white hover:opacity-80">
+            <ChevronLeft className="w-6 h-6" />
+          </button>
+          <div className="flex-1 min-w-0">
+            <h1 className="font-bold text-base truncate">{displayName}</h1>
+            <p className="text-zinc-500 text-xs truncate">
+              {salon.followers_count || 0} abonnés
+            </p>
+          </div>
+          <button
+            onClick={handleShare}
+            className="p-2 rounded-full hover:bg-zinc-800 text-zinc-400 hover:text-white transition relative"
+          >
             <Share2 className="w-5 h-5" />
-          )}
-        </button>
-      </header>
-
-      {shareFeedback && (
-        <div className="fixed top-16 left-1/2 -translate-x-1/2 z-[150] bg-emerald-600 text-white text-xs font-semibold px-4 py-2 rounded-full shadow-2xl">
-          {shareFeedback}
-        </div>
-      )}
-
-      <div className="relative">
-        <div className="h-32 bg-gradient-to-br from-indigo-600 to-purple-600">
-          {salon.cover_image && (
-            <img
-              src={salon.cover_image}
-              alt=""
-              className="w-full h-full object-cover"
-            />
-          )}
-          <div className="absolute inset-0 bg-gradient-to-t from-black/60 to-transparent" />
+            {shareFeedback && (
+              <span className="absolute -bottom-8 right-0 bg-zinc-800 text-white text-[10px] px-2 py-1 rounded whitespace-nowrap">
+                {shareFeedback}
+              </span>
+            )}
+          </button>
         </div>
       </div>
 
-      <div className="px-4 -mt-12 relative">
-        <div className="flex items-end gap-4 mb-4">
-          <div className="flex-shrink-0 cursor-default">
-            {hasActiveStories ? (
-              <div className="w-24 h-24 rounded-full p-[3px] bg-gradient-to-tr from-yellow-400 via-pink-500 to-purple-600">
-                <div className="w-full h-full rounded-full bg-black p-[2px]">
-                  <div className="w-full h-full rounded-full overflow-hidden bg-zinc-800 flex items-center justify-center">
-                    {salon.avatar_url ? (
-                      <img
-                        src={salon.avatar_url}
-                        alt=""
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <Scissors className="w-10 h-10 text-white" />
-                    )}
-                  </div>
+      <div className="relative">
+        <div className="h-32 bg-gradient-to-br from-purple-600 via-pink-500 to-orange-400" />
+        <div className="px-4 -mt-12 relative">
+          <div className="flex items-end gap-3">
+            <div className="w-24 h-24 rounded-full overflow-hidden border-4 border-black bg-zinc-800 flex-shrink-0">
+              {salon.avatar_url ? (
+                <img
+                  src={salon.avatar_url}
+                  alt={displayName}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-purple-500 to-pink-500">
+                  <span className="text-white text-3xl font-bold">
+                    {displayName[0]?.toUpperCase() || 'S'}
+                  </span>
                 </div>
-              </div>
-            ) : (
-              <div className="w-24 h-24 rounded-full overflow-hidden bg-zinc-800 border-2 border-zinc-700 flex items-center justify-center">
-                {salon.avatar_url ? (
-                  <img
-                    src={salon.avatar_url}
-                    alt=""
-                    className="w-full h-full object-cover"
-                  />
-                ) : (
-                  <Scissors className="w-10 h-10 text-white" />
-                )}
-              </div>
+              )}
+            </div>
+            <div className="flex-1 pb-1">
+              {!isOwnProfile && (
+                <button
+                  onClick={() => onFollowToggle?.(salonId)}
+                  className={`w-full py-2 rounded-xl font-semibold text-sm transition flex items-center justify-center gap-1.5 ${
+                    following
+                      ? 'bg-zinc-800 text-white hover:bg-zinc-700'
+                      : 'bg-emerald-600 text-white hover:bg-emerald-700'
+                  }`}
+                >
+                  {following ? (
+                    <>
+                      <UserCheck className="w-4 h-4" /> Suivi
+                    </>
+                  ) : (
+                    <>
+                      <UserPlusIcon className="w-4 h-4" /> Suivre
+                    </>
+                  )}
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="mt-3">
+            <h2 className="font-bold text-lg">{displayName}</h2>
+            {salon.description && (
+              <p className="text-zinc-400 text-sm mt-1">{salon.description}</p>
             )}
           </div>
 
-          <div className="flex-1 min-w-0 pb-1">
-            <h2 className="text-white font-bold text-lg truncate">
-              {displayName}
-            </h2>
-            <p className="text-zinc-400 text-xs truncate">
-              @{displayName.toLowerCase().replace(/\s/g, '_')}
-            </p>
+          <div className="flex items-center gap-4 mt-3 text-sm">
+            <div className="text-center">
+              <p className="font-bold">{salon.followers_count || 0}</p>
+              <p className="text-zinc-500 text-xs">Abonnés</p>
+            </div>
+            <div className="text-center">
+              <p className="font-bold">{salon.review_count || 0}</p>
+              <p className="text-zinc-500 text-xs">Avis</p>
+            </div>
+            <div className="text-center">
+              <p className="font-bold flex items-center gap-1">
+                {salon.rating?.toFixed(1) || '0.0'}
+                <Star className="w-3 h-3 text-yellow-400 fill-yellow-400" />
+              </p>
+              <p className="text-zinc-500 text-xs">Note</p>
+            </div>
           </div>
-        </div>
 
-        <div className="grid grid-cols-4 gap-2 py-4 border-y border-zinc-800 mb-4">
-          <div className="text-center">
-            <p className="text-white font-bold text-base">{posts.length}</p>
-            <p className="text-zinc-500 text-[10px] uppercase tracking-wider">
-              Publications
-            </p>
+          <div className="flex gap-2 mt-4">
+            {canBook && (
+              <button
+                onClick={() => onBook?.(salon.slug)}
+                className="flex-1 bg-white text-black font-semibold py-2.5 rounded-xl text-sm"
+              >
+                Réserver
+              </button>
+            )}
+            {salon.latitude && salon.longitude && userLocation && (
+              <button
+                onClick={handleStartItinerary}
+                className="flex-1 bg-zinc-800 hover:bg-zinc-700 text-white font-semibold py-2.5 rounded-xl text-sm flex items-center justify-center gap-1.5"
+              >
+                <Navigation className="w-4 h-4" />
+                Itinéraire
+              </button>
+            )}
+            {salon.phone && (
+              <a
+                href={`tel:${salon.phone}`}
+                className="flex-1 bg-zinc-800 hover:bg-zinc-700 text-white font-semibold py-2.5 rounded-xl text-sm flex items-center justify-center gap-1.5"
+              >
+                <Phone className="w-4 h-4" />
+                Appeler
+              </a>
+            )}
           </div>
-          <div className="text-center">
-            <p className="text-white font-bold text-base">
-              {salon.followers_count || 0}
-            </p>
-            <p className="text-zinc-500 text-[10px] uppercase tracking-wider">
-              Abonnés
-            </p>
-          </div>
-          <div className="text-center">
-            <p className="text-white font-bold text-base flex items-center justify-center gap-0.5">
-              <Star className="w-3.5 h-3.5 text-yellow-400 fill-yellow-400" />
-              {(salon.rating || 0).toFixed(1)}
-            </p>
-            <p className="text-zinc-500 text-[10px] uppercase tracking-wider">
-              Note
-            </p>
-          </div>
-          <div className="text-center">
-            <p className="text-white font-bold text-base">
-              {salon.review_count || 0}
-            </p>
-            <p className="text-zinc-500 text-[10px] uppercase tracking-wider">
-              Avis
-            </p>
-          </div>
-        </div>
 
-        {salon.description && (
-          <p className="text-zinc-300 text-sm mb-4 whitespace-pre-wrap">
-            {salon.description}
-          </p>
-        )}
+          {salon.address && (
+            <div className="flex items-start gap-2 mt-3 text-sm text-zinc-400">
+              <MapPin className="w-4 h-4 text-emerald-400 flex-shrink-0 mt-0.5" />
+              <span>{salon.address}</span>
+            </div>
+          )}
 
-        {!isOwnProfile && (
-          <div className="bg-zinc-900 border border-zinc-800 rounded-2xl p-4 mb-4">
-            <p className="text-white font-semibold text-sm mb-3">
-              {userRating ? 'Votre note' : 'Noter ce salon'}
-            </p>
-            <div className="flex items-center gap-2 mb-2">
-              {[1, 2, 3, 4, 5].map((star) => {
-                const isActive =
-                  hoverRating !== null
-                    ? star <= hoverRating
-                    : star <= (userRating || 0);
-
-                return (
+          {!isOwnProfile && (
+            <div className="flex items-center gap-2 mt-4">
+              <span className="text-zinc-400 text-xs">Votre note :</span>
+              <div className="flex gap-0.5">
+                {[1, 2, 3, 4, 5].map((star) => (
                   <button
                     key={star}
                     onClick={() => handleRateSalon(star)}
                     onMouseEnter={() => setHoverRating(star)}
                     onMouseLeave={() => setHoverRating(null)}
                     disabled={ratingLoading}
-                    className="transition-transform hover:scale-110 active:scale-95 disabled:opacity-50"
+                    className="p-0.5 disabled:opacity-50"
                   >
                     <Star
-                      className={`w-9 h-9 transition-colors ${
-                        isActive
-                          ? 'fill-yellow-400 text-yellow-400'
+                      className={`w-5 h-5 transition ${
+                        star <= (hoverRating || userRating || 0)
+                          ? 'text-yellow-400 fill-yellow-400'
                           : 'text-zinc-600'
                       }`}
                     />
                   </button>
-                );
-              })}
-              {ratingLoading && (
-                <Loader2 className="w-5 h-5 text-zinc-400 animate-spin ml-1" />
-              )}
-            </div>
-            {userRating ? (
-              <p className="text-emerald-400 text-xs font-medium">
-                ✅ Vous avez noté {userRating}/5
-              </p>
-            ) : (
-              <p className="text-zinc-500 text-xs">
-                Touchez une étoile pour noter
-              </p>
-            )}
-          </div>
-        )}
-
-        <div className="space-y-2 mb-4">
-          {salon.address && (
-            <div className="flex items-start gap-3 bg-zinc-900 rounded-xl p-3">
-              <MapPin className="w-4 h-4 text-emerald-400 flex-shrink-0 mt-0.5" />
-              <div className="flex-1 min-w-0">
-                <p className="text-zinc-400 text-[10px] uppercase tracking-wider mb-0.5">
-                  Adresse
-                </p>
-                <p className="text-white text-sm break-words">
-                  {salon.address}
-                </p>
+                ))}
               </div>
             </div>
-          )}
-
-          {salon.phone && (
-            <a
-              href={`tel:${salon.phone}`}
-              className="flex items-center gap-3 bg-zinc-900 rounded-xl p-3 hover:bg-zinc-800 transition"
-            >
-              <Phone className="w-4 h-4 text-emerald-400 flex-shrink-0" />
-              <div className="flex-1 min-w-0">
-                <p className="text-zinc-400 text-[10px] uppercase tracking-wider mb-0.5">
-                  Téléphone
-                </p>
-                <p className="text-white text-sm">{salon.phone}</p>
-              </div>
-            </a>
-          )}
-        </div>
-
-        <div className="space-y-2 mb-4">
-          {canBook && (
-            <button
-              onClick={() => onBook?.(salon.slug)}
-              className="w-full bg-white text-black font-bold py-3.5 rounded-xl active:scale-[0.98] transition"
-            >
-              Réserver
-            </button>
-          )}
-
-          <div className="flex gap-2">
-            <button
-              onClick={handleStartItinerary}
-              className="flex-1 flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold py-3 rounded-xl transition active:scale-[0.98]"
-            >
-              <Navigation className="w-4 h-4" /> Itinéraire
-            </button>
-            <button
-              onClick={handleShare}
-              className="flex-1 flex items-center justify-center gap-2 bg-zinc-800 hover:bg-zinc-700 text-white font-semibold py-3 rounded-xl transition active:scale-[0.98]"
-            >
-              <Share2 className="w-4 h-4" /> Partager
-            </button>
-          </div>
-
-          {isAuthenticated && !isOwnProfile && (
-            <button
-              onClick={() => {
-                onFollowToggle?.(salonId);
-                setFollowing((f) => !f);
-              }}
-              className={`w-full font-bold py-3 rounded-xl transition active:scale-[0.98] flex items-center justify-center gap-2 ${
-                following
-                  ? 'bg-zinc-800 hover:bg-zinc-700 text-white'
-                  : 'bg-blue-600 hover:bg-blue-700 text-white'
-              }`}
-            >
-              {following ? (
-                <>
-                  <UserCheck className="w-4 h-4" /> Suivi
-                </>
-              ) : (
-                <>
-                  <UserPlusIcon className="w-4 h-4" /> Suivre ce salon
-                </>
-              )}
-            </button>
           )}
         </div>
       </div>
 
-      {posts.length > 0 && (
-        <>
-          <div className="flex border-t border-b border-zinc-800">
-            <button
-              onClick={() => {
-                savedProfileTabRef.current = 'grid';
-                setProfileTab('grid');
-              }}
-              className={`flex-1 py-3 flex items-center justify-center gap-2 text-xs font-semibold transition ${
-                profileTab === 'grid'
-                  ? 'text-white border-b-2 border-white'
-                  : 'text-zinc-500'
-              }`}
-            >
-              <Grid3x3 className="w-4 h-4" /> PHOTOS
-            </button>
-            <button
-              onClick={() => {
-                savedProfileTabRef.current = 'reels';
-                setProfileTab('reels');
-              }}
-              className={`flex-1 py-3 flex items-center justify-center gap-2 text-xs font-semibold transition ${
-                profileTab === 'reels'
-                  ? 'text-white border-b-2 border-white'
-                  : 'text-zinc-500'
-              }`}
-            >
-              <Music className="w-4 h-4" /> VIDÉOS
-            </button>
-          </div>
+      <div className="flex border-t border-zinc-800 mt-4">
+        <button
+          onClick={() => {
+            savedProfileTabRef.current = 'grid';
+            setProfileTab('grid');
+          }}
+          className={`flex-1 py-3 flex items-center justify-center gap-2 text-sm font-semibold transition ${
+            profileTab === 'grid'
+              ? 'text-white border-b-2 border-white'
+              : 'text-zinc-500'
+          }`}
+        >
+          <Grid3x3 className="w-4 h-4" />
+          Photos
+        </button>
+        <button
+          onClick={() => {
+            savedProfileTabRef.current = 'reels';
+            setProfileTab('reels');
+          }}
+          className={`flex-1 py-3 flex items-center justify-center gap-2 text-sm font-semibold transition ${
+            profileTab === 'reels'
+              ? 'text-white border-b-2 border-white'
+              : 'text-zinc-500'
+          }`}
+        >
+          <Play className="w-4 h-4" />
+          Reels
+        </button>
+      </div>
 
-          {profileTab === 'grid' && (
-            <div>
-              {gridPosts.length === 0 ? (
-                <div className="flex flex-col items-center justify-center py-16 text-center px-6">
-                  <div className="w-16 h-16 rounded-full border-2 border-zinc-700 flex items-center justify-center mb-3">
-                    <Grid3x3 className="w-7 h-7 text-zinc-600" />
-                  </div>
-                  <p className="text-white font-semibold text-sm">
-                    Aucune photo
-                  </p>
-                  {reelsPosts.length > 0 && (
-                    <button
-                      onClick={() => {
-                        savedProfileTabRef.current = 'reels';
-                        setProfileTab('reels');
-                      }}
-                      className="mt-3 text-emerald-400 text-xs font-semibold underline"
-                    >
-                      Voir les {reelsPosts.length} vidéo
-                      {reelsPosts.length > 1 ? 's' : ''}
-                    </button>
-                  )}
-                </div>
-              ) : (
-                <div className="grid grid-cols-3 gap-0.5">
-                  {gridPosts.map((post) => (
-                    <button
-                      key={post.id}
-                      onClick={() => openFeedAtPost(post.id)}
-                      className="relative aspect-square bg-zinc-900 group overflow-hidden"
-                    >
-                      <img
-                        src={post.image_url}
-                        alt=""
-                        className="w-full h-full object-cover group-hover:opacity-90 transition"
-                        loading="lazy"
-                      />
-
-                      {/* ✅ Likes + commentaires en bas à gauche */}
-                      <div className="absolute bottom-1.5 left-1.5 flex items-center gap-2 text-white text-xs font-semibold drop-shadow-lg">
-                        {post.like_count > 0 && (
-                          <span className="flex items-center gap-1">
-                            <Heart className="w-3.5 h-3.5 fill-white" />
-                            {post.like_count}
-                          </span>
-                        )}
-                        {(post.comment_count || 0) > 0 && (
-                          <span className="flex items-center gap-1">
-                            <MessageCircle className="w-3.5 h-3.5 fill-white" />
-                            {post.comment_count}
-                          </span>
-                        )}
-                      </div>
-
-                      {/* ✅ Vues réelles en bas à droite */}
-                      <div className="absolute bottom-1.5 right-1.5 flex items-center gap-1 text-white text-xs font-semibold drop-shadow-lg">
-                        <Eye className="w-3.5 h-3.5" />
-                        {post.view_count || 0}
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              )}
+      {profileTab === 'grid' ? (
+        <div className="grid grid-cols-3 gap-1 p-1">
+          {gridPosts.length === 0 ? (
+            <div className="col-span-3 py-16 text-center">
+              <Scissors className="w-12 h-12 text-zinc-700 mx-auto mb-3" />
+              <p className="text-zinc-500 text-sm">Aucune photo</p>
             </div>
+          ) : (
+            gridPosts.map((post) => (
+              <button
+                key={post.id}
+                onClick={() => openFeedAtPost(post.id)}
+                className="relative aspect-square bg-zinc-800 overflow-hidden"
+              >
+                <img
+                  src={post.image_url}
+                  alt=""
+                  className="w-full h-full object-cover"
+                  loading="lazy"
+                />
+                <div className="absolute bottom-1 left-1 flex items-center gap-0.5 text-white text-[10px] drop-shadow">
+                  <Heart className="w-3 h-3 fill-white" />
+                  {post.like_count || 0}
+                </div>
+                <div className="absolute bottom-1 right-1 flex items-center gap-0.5 text-white text-[10px] drop-shadow">
+                  <Eye className="w-3 h-3" />
+                  {post.view_count || 0}
+                </div>
+              </button>
+            ))
           )}
-
-          {profileTab === 'reels' && (
-            <div>
-              {reelsPosts.length === 0 ? (
-                <div className="flex flex-col items-center justify-center py-16 text-center px-6">
-                  <div className="w-16 h-16 rounded-full border-2 border-zinc-700 flex items-center justify-center mb-3">
-                    <Music className="w-7 h-7 text-zinc-600" />
-                  </div>
-                  <p className="text-white font-semibold text-sm">
-                    Aucune vidéo
-                  </p>
-                  {gridPosts.length > 0 && (
-                    <button
-                      onClick={() => {
-                        savedProfileTabRef.current = 'grid';
-                        setProfileTab('grid');
-                      }}
-                      className="mt-3 text-emerald-400 text-xs font-semibold underline"
-                    >
-                      Voir les {gridPosts.length} photo
-                      {gridPosts.length > 1 ? 's' : ''}
-                    </button>
-                  )}
-                </div>
-              ) : (
-                <div className="grid grid-cols-3 gap-0.5">
-                  {reelsPosts.map((post) => {
-                    const poster = videoThumbnails[post.id];
-                    return (
-                      <button
-                        key={post.id}
-                        onClick={() => openFeedAtPost(post.id)}
-                        className="relative aspect-[9/16] bg-zinc-900 group overflow-hidden"
-                      >
-                        {poster ? (
-                          <img
-                            src={poster}
-                            alt=""
-                            className="w-full h-full object-cover group-hover:opacity-90 transition"
-                            loading="lazy"
-                          />
-                        ) : (
-                          <div className="w-full h-full bg-gradient-to-br from-zinc-800 to-zinc-900 flex items-center justify-center">
-                            <Play className="w-8 h-8 text-white/50 fill-white/50" />
-                          </div>
-                        )}
-
-                        <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                          <div className="w-10 h-10 rounded-full bg-black/50 backdrop-blur-sm flex items-center justify-center">
-                            <Play className="w-5 h-5 fill-white text-white ml-0.5" />
-                          </div>
-                        </div>
-
-                        {/* ✅ Likes + commentaires en bas à gauche */}
-                        <div className="absolute bottom-1.5 left-1.5 flex items-center gap-2 text-white text-xs font-semibold drop-shadow-lg">
-                          {post.like_count > 0 && (
-                            <span className="flex items-center gap-1">
-                              <Heart className="w-3.5 h-3.5 fill-white" />
-                              {post.like_count}
-                            </span>
-                          )}
-                          {(post.comment_count || 0) > 0 && (
-                            <span className="flex items-center gap-1">
-                              <MessageCircle className="w-3.5 h-3.5 fill-white" />
-                              {post.comment_count}
-                            </span>
-                          )}
-                        </div>
-
-                        {/* ✅ Vues réelles en bas à droite */}
-                        <div className="absolute bottom-1.5 right-1.5 flex items-center gap-1 text-white text-xs font-semibold drop-shadow-lg">
-                          <Eye className="w-3.5 h-3.5" />
-                          {post.view_count || 0}
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
+        </div>
+      ) : (
+        <div className="grid grid-cols-3 gap-1 p-1">
+          {reelsPosts.length === 0 ? (
+            <div className="col-span-3 py-16 text-center">
+              <Play className="w-12 h-12 text-zinc-700 mx-auto mb-3" />
+              <p className="text-zinc-500 text-sm">Aucune vidéo</p>
             </div>
+          ) : (
+            reelsPosts.map((post) => {
+              const poster = videoThumbnails[post.id];
+              return (
+                <button
+                  key={post.id}
+                  onClick={() => openFeedAtPost(post.id)}
+                  className="relative aspect-square bg-zinc-800 overflow-hidden"
+                >
+                  {poster ? (
+                    <img
+                      src={poster}
+                      alt=""
+                      className="w-full h-full object-cover"
+                      loading="lazy"
+                    />
+                  ) : (
+                    <div className="w-full h-full bg-gradient-to-br from-zinc-800 to-zinc-900 flex items-center justify-center">
+                      <Play className="w-7 h-7 text-white/60 fill-white/60" />
+                    </div>
+                  )}
+                  <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                    <div className="w-7 h-7 rounded-full bg-black/50 flex items-center justify-center">
+                      <Play className="w-3.5 h-3.5 fill-white text-white ml-0.5" />
+                    </div>
+                  </div>
+                  <div className="absolute bottom-1 left-1 flex items-center gap-0.5 text-white text-[10px] drop-shadow">
+                    <Heart className="w-3 h-3 fill-white" />
+                    {post.like_count || 0}
+                  </div>
+                  <div className="absolute bottom-1 right-1 flex items-center gap-0.5 text-white text-[10px] drop-shadow">
+                    <Eye className="w-3 h-3" />
+                    {post.view_count || 0}
+                  </div>
+                </button>
+              );
+            })
           )}
-        </>
+        </div>
       )}
     </div>
   );

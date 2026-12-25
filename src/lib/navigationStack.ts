@@ -1,152 +1,121 @@
 // src/lib/navigationStack.ts
-
-/**
- * 🔥 Pile de navigation unifiée pour gérer le bouton retour natif.
- *
- * Fonctionnalités :
- * - Une seule pile pour toute l'app (évite les conflits entre composants)
- * - Consomme l'événement `popstate` pour que seul le dernier écran soit fermé
- * - Préserve la position de scroll automatiquement
- * - Évite les boucles infinies dans l'historique
- *
- * Utilisation :
- *   const handle = navStack.push('mon-ecran', () => {
- *     // fermer l'écran
- *     return true;
- *   });
- *   // plus tard :
- *   handle.pop();
- */
-
-type Handler = () => boolean;
+// Stack de navigation robuste avec restauration d'état
 
 interface StackEntry {
   id: string;
-  handler: Handler;
-  savedScrollY: number;
+  handler: () => boolean;
+  timestamp: number;
 }
 
 class NavigationStack {
   private stack: StackEntry[] = [];
-  private listenerAttached = false;
+  private listeners: Set<() => void> = new Set();
+  private isProcessing = false;
 
-  // 🔥 Empêche le re-push en boucle après un popstate
-  private isPoppingRef = false;
-
-  private handlePopState = (e: PopStateEvent) => {
-    // Protection contre les appels multiples
-    if (this.isPoppingRef) return;
-
-    const top = this.stack[this.stack.length - 1];
-
-    if (!top) {
-      // Rien dans la pile : laisser le navigateur faire son travail
-      return;
-    }
-
-    // 🔥 Consommer l'événement → empêche les autres handlers
-    e.stopImmediatePropagation();
-
-    // 🔥 Restaurer la position de scroll AVANT de fermer
-    const scrollY = top.savedScrollY;
-
-    // 🔥 Retirer de la pile AVANT d'appeler le handler
-    // (sinon le handler peut re-push)
-    this.stack.pop();
-
-    // 🔥 Appeler le handler de fermeture
-    const handled = top.handler();
-
-    if (handled) {
-      // 🔥 Restaurer la position de scroll (après le re-render)
-      if (scrollY > 0) {
-        setTimeout(() => {
-          window.scrollTo({
-            top: scrollY,
-            behavior: 'instant' as ScrollBehavior,
-          });
-        }, 50);
-      }
-
-      // 🔥 Re-push pour rester dans l'app si la pile n'est pas vide
-      if (this.stack.length > 0) {
-        // Ne PAS re-push immédiatement (sinon boucle)
-        // On utilise requestAnimationFrame pour laisser React se stabiliser
-        requestAnimationFrame(() => {
-          window.history.pushState({ __nav: true }, '');
-        });
-      }
-    }
-  };
-
-  private ensureListener() {
-    if (this.listenerAttached) return;
-    if (typeof window === 'undefined') return;
-
-    // 🔥 `capture: true` pour intercepter AVANT les autres handlers
-    window.addEventListener('popstate', this.handlePopState, true);
-    this.listenerAttached = true;
-  }
-
-  /**
-   * Empile un écran.
-   * @param id identifiant unique
-   * @param handler fonction appelée quand l'utilisateur appuie sur retour
-   */
-  push(id: string, handler: Handler): { pop: () => void } {
-    this.ensureListener();
-
-    // Retirer si déjà présent (évite les doublons)
-    const idx = this.stack.findIndex(e => e.id === id);
-    if (idx !== -1) {
-      this.stack.splice(idx, 1);
-    }
-
-    // 🔥 Sauvegarder la position de scroll au moment du push
-    const savedScrollY = typeof window !== 'undefined' ? window.scrollY : 0;
-
-    this.stack.push({ id, handler, savedScrollY });
-
-    // Push un état dans l'historique
-    if (typeof window !== 'undefined') {
-      window.history.pushState({ __nav: true, __id: id }, '');
-    }
+  push(id: string, handler: () => boolean): { pop: () => void } {
+    const entry: StackEntry = {
+      id,
+      handler,
+      timestamp: Date.now(),
+    };
+    this.stack.push(entry);
+    this.notify();
 
     return {
-      pop: () => this.pop(id),
+      pop: () => {
+        const idx = this.stack.findIndex((e) => e.id === id && e.timestamp === entry.timestamp);
+        if (idx !== -1) {
+          this.stack.splice(idx, 1);
+          this.notify();
+        }
+      },
     };
   }
 
-  /**
-   * Retire un écran de la pile.
-   */
-  pop(id: string) {
-    const idx = this.stack.findIndex(e => e.id === id);
-    if (idx === -1) return;
+  // Retour arrière : exécute le dernier handler
+  back(): boolean {
+    if (this.isProcessing) return false;
+    if (this.stack.length === 0) return false;
 
-    this.stack.splice(idx, 1);
+    this.isProcessing = true;
+    try {
+      const last = this.stack[this.stack.length - 1];
+      const handled = last.handler();
+      if (handled) {
+        this.stack.pop();
+        this.notify();
+      }
+      return handled;
+    } finally {
+      this.isProcessing = false;
+    }
   }
 
-  /**
-   * Nombre d'écrans dans la pile.
-   */
-  size() {
+  // Vérifie si un handler spécifique est dans la stack
+  has(id: string): boolean {
+    return this.stack.some((e) => e.id === id);
+  }
+
+  // Retire tous les handlers d'un certain préfixe
+  removeByPrefix(prefix: string): void {
+    this.stack = this.stack.filter((e) => !e.id.startsWith(prefix));
+    this.notify();
+  }
+
+  // Vide la stack (pour les changements de page majeurs)
+  clear(): void {
+    this.stack = [];
+    this.notify();
+  }
+
+  // Nombre d'éléments
+  size(): number {
     return this.stack.length;
   }
 
-  /**
-   * L'écran est-il dans la pile ?
-   */
-  has(id: string) {
-    return this.stack.some(e => e.id === id);
+  // S'abonner aux changements
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
   }
 
-  /**
-   * Vide complètement la pile.
-   */
-  clear() {
-    this.stack = [];
+  private notify(): void {
+    this.listeners.forEach((l) => {
+      try {
+        l();
+      } catch (e) {
+        console.error('NavigationStack listener error:', e);
+      }
+    });
+  }
+
+  // Debug
+  debug(): string[] {
+    return this.stack.map((e) => e.id);
   }
 }
 
 export const navStack = new NavigationStack();
+
+// Hook pour intercepter le bouton retour du navigateur
+export function useBackButton(handler: () => boolean, deps: any[] = []): void {
+  // À utiliser dans un composant racine
+  // On push un état dans l'historique
+  const handlerRef = useRef(handler);
+  handlerRef.current = handler;
+
+  useEffect(() => {
+    const onPopState = (e: PopStateEvent) => {
+      const handled = handlerRef.current();
+      if (!handled) {
+        // Laisser le navigateur revenir en arrière
+        window.history.back();
+      }
+    };
+
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+}
+
+import { useEffect, useRef } from 'react';
