@@ -94,7 +94,6 @@ async function fetchRealViewCount(postId: string): Promise<number> {
   }
 }
 
-// ✅ Video TikTok-like component (loop, playsInline, preload intelligent, poster)
 function TikTokVideo({
   src,
   active,
@@ -128,9 +127,7 @@ function TikTokVideo({
       }
     } else {
       v.pause();
-      try {
-        v.currentTime = 0;
-      } catch {}
+      try { v.currentTime = 0; } catch {}
       v.muted = true;
     }
   }, [active, soundOn, onSoundChange]);
@@ -460,7 +457,6 @@ export function SalonPublicProfile({
           setProfileTab('reels');
         }
 
-        // ✅ Générer les miniatures des vidéos (en arrière-plan)
         postsWithRealCounts
           .filter((p) => p.media_type === 'video')
           .slice(0, 20)
@@ -1349,7 +1345,7 @@ export function SalonPublicProfile({
   }
 
   // ═══════════════════════════════════════════════════════════
-  // 🎬 MODE FEED (TikTok style - son activé par défaut)
+  // 🎬 MODE FEED (TikTok style)
   // ═══════════════════════════════════════════════════════════
   if (feedIndex !== null) {
     return (
@@ -2030,6 +2026,8 @@ export function SalonPublicProfile({
                         className="w-full h-full object-cover group-hover:opacity-90 transition"
                         loading="lazy"
                       />
+
+                      {/* ✅ Likes + commentaires en bas à gauche */}
                       <div className="absolute bottom-1.5 left-1.5 flex items-center gap-2 text-white text-xs font-semibold drop-shadow-lg">
                         {post.like_count > 0 && (
                           <span className="flex items-center gap-1">
@@ -2043,6 +2041,12 @@ export function SalonPublicProfile({
                             {post.comment_count}
                           </span>
                         )}
+                      </div>
+
+                      {/* ✅ Vues réelles en bas à droite — comme sur les vidéos */}
+                      <div className="absolute bottom-1.5 right-1.5 flex items-center gap-1 text-white text-xs font-semibold drop-shadow-lg">
+                        <Eye className="w-3.5 h-3.5" />
+                        {post.view_count || 0}
                       </div>
                     </button>
                   ))}

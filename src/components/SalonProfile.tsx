@@ -156,32 +156,37 @@ async function deleteExpiredStories() {
   } catch {}
 }
 
-// ✅ Enregistre une vue réelle dans la table `views` (1 seule par user/device)
+// ✅ Vues réelles — SELECT avant INSERT (gère les NULL)
 async function recordPostView(
   postId: string,
   userId: string | null
 ): Promise<boolean> {
   try {
     const deviceId = getDeviceId();
+
+    let query = supabase
+      .from('views')
+      .select('id')
+      .eq('target_type', 'portfolio')
+      .eq('target_id', postId);
+
+    if (userId) {
+      query = query.eq('profile_id', userId).is('device_id', null);
+    } else {
+      query = query.is('profile_id', null).eq('device_id', deviceId);
+    }
+
+    const { data: existing } = await query.limit(1).maybeSingle();
+    if (existing) return true;
+
     const payload: any = {
       target_type: 'portfolio',
       target_id: postId,
+      profile_id: userId || null,
+      device_id: userId ? null : deviceId,
     };
-    if (userId) {
-      payload.profile_id = userId;
-      payload.device_id = null;
-    } else {
-      payload.profile_id = null;
-      payload.device_id = deviceId;
-    }
 
-    const { error } = await supabase
-      .from('views')
-      .upsert(payload, {
-        onConflict: 'target_type,target_id,profile_id,device_id',
-        ignoreDuplicates: true,
-      });
-
+    const { error } = await supabase.from('views').insert(payload);
     if (error && error.code !== '23505') {
       console.error('Erreur recordPostView:', error);
       return false;
@@ -193,7 +198,6 @@ async function recordPostView(
   }
 }
 
-// ✅ Récupère le vrai nombre de vues depuis `views`
 async function fetchRealViewCount(postId: string): Promise<number> {
   try {
     const { count, error } = await supabase
@@ -226,30 +230,35 @@ async function fetchCommentCount(postId: string): Promise<number> {
 
 async function captureVideoThumbnail(url: string): Promise<string | null> {
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (result: string | null) => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
+
     try {
       const video = document.createElement('video');
-      video.src = url;
       video.crossOrigin = 'anonymous';
       video.muted = true;
       video.playsInline = true;
       video.preload = 'auto';
+      video.src = url;
 
-      let settled = false;
-      const finish = (result: string | null) => {
-        if (settled) return;
-        settled = true;
+      const cleanup = () => {
         try {
           video.pause();
           video.removeAttribute('src');
           video.load();
         } catch {}
-        resolve(result);
       };
 
       video.onloadeddata = () => {
         try {
-          video.currentTime = Math.min(0.1, (video.duration || 1) / 10);
+          const target = Math.min(0.1, (video.duration || 1) / 10);
+          video.currentTime = isFinite(target) ? target : 0.1;
         } catch {
+          cleanup();
           finish(null);
         }
       };
@@ -260,17 +269,29 @@ async function captureVideoThumbnail(url: string): Promise<string | null> {
           canvas.width = video.videoWidth || 360;
           canvas.height = video.videoHeight || 640;
           const ctx = canvas.getContext('2d');
-          if (!ctx) return finish(null);
+          if (!ctx) {
+            cleanup();
+            return finish(null);
+          }
           ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-          finish(canvas.toDataURL('image/jpeg', 0.7));
+          const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
+          cleanup();
+          finish(dataUrl);
         } catch {
+          cleanup();
           finish(null);
         }
       };
 
-      video.onerror = () => finish(null);
+      video.onerror = () => {
+        cleanup();
+        finish(null);
+      };
 
-      setTimeout(() => finish(null), 8000);
+      setTimeout(() => {
+        cleanup();
+        finish(null);
+      }, 8000);
     } catch {
       resolve(null);
     }
@@ -300,6 +321,7 @@ function StoryViewer({
   const [isLoading, setIsLoading] = useState(true);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [isDeleting, setIsDeleting] = useState(false);
+  const [soundOn, setSoundOn] = useState(true);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const viewRegisteredRef = useRef<Set<string>>(new Set());
@@ -414,7 +436,14 @@ function StoryViewer({
   const handleVideoLoad = () => {
     setIsImageLoaded(true);
     setIsLoading(false);
-    videoRef.current?.play().catch(() => {});
+    const v = videoRef.current;
+    if (!v) return;
+    v.muted = !soundOn;
+    v.play().catch(() => {
+      v.muted = true;
+      setSoundOn(false);
+      v.play().catch(() => {});
+    });
   };
 
   const handleVideoTimeUpdate = () => {
@@ -479,6 +508,20 @@ function StoryViewer({
           </div>
         </div>
         <div className="flex items-center gap-2 flex-shrink-0">
+          {isVideo && (
+            <button
+              onClick={() => {
+                const v = videoRef.current;
+                if (!v) return;
+                const next = !soundOn;
+                setSoundOn(next);
+                v.muted = !next;
+              }}
+              className="text-white/70 hover:text-white transition p-1.5 rounded-full hover:bg-white/10"
+            >
+              {soundOn ? <Volume2 className="w-5 h-5" /> : <VolumeX className="w-5 h-5" />}
+            </button>
+          )}
           <button
             onClick={() => setShowDeleteConfirm(true)}
             disabled={isDeleting}
@@ -508,7 +551,7 @@ function StoryViewer({
               playsInline
               autoPlay
               preload="auto"
-              muted={isPaused}
+              muted={!soundOn}
               onLoadedData={handleVideoLoad}
               onTimeUpdate={handleVideoTimeUpdate}
               onEnded={handleVideoEnded}
@@ -570,8 +613,68 @@ function StoryViewer({
   );
 }
 
+// ✅ TikTokVideo
+function TikTokVideo({
+  src,
+  active,
+  soundOn,
+  onSoundChange,
+  poster,
+  preload = 'auto',
+}: {
+  src: string;
+  active: boolean;
+  soundOn: boolean;
+  onSoundChange: (v: boolean) => void;
+  poster?: string;
+  preload?: 'none' | 'metadata' | 'auto';
+}) {
+  const ref = useRef<HTMLVideoElement>(null);
+
+  useEffect(() => {
+    const v = ref.current;
+    if (!v) return;
+
+    if (active) {
+      v.muted = !soundOn;
+      const playPromise = v.play();
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch(() => {
+          v.muted = true;
+          onSoundChange(false);
+          v.play().catch(() => {});
+        });
+      }
+    } else {
+      v.pause();
+      try { v.currentTime = 0; } catch {}
+      v.muted = true;
+    }
+  }, [active, soundOn, onSoundChange]);
+
+  useEffect(() => {
+    const v = ref.current;
+    if (!v) return;
+    v.muted = !soundOn;
+  }, [soundOn]);
+
+  return (
+    <video
+      ref={ref}
+      src={src}
+      poster={poster}
+      className="w-full h-full object-contain"
+      playsInline
+      loop
+      preload={preload}
+      muted={!soundOn}
+      style={{ backgroundColor: 'black' }}
+    />
+  );
+}
+
 // ═══════════════════════════════════════════════════════════════════
-// 🔥 PORTFOLIO FEED VIEWER (vues réelles)
+// 🔥 PORTFOLIO FEED VIEWER (vues réelles + vidéos fluides)
 // ═══════════════════════════════════════════════════════════════════
 function PortfolioFeedViewer({
   posts,
@@ -580,6 +683,7 @@ function PortfolioFeedViewer({
   onClose,
   onPostDeleted,
   onPostUpdated,
+  videoThumbnails,
 }: {
   posts: PortfolioPost[];
   initialIndex: number;
@@ -587,6 +691,7 @@ function PortfolioFeedViewer({
   onClose: () => void;
   onPostDeleted: (postId: string) => void;
   onPostUpdated: (postId: string, updates: Partial<PortfolioPost>) => void;
+  videoThumbnails: Record<string, string>;
 }) {
   const [currentIndex, setCurrentIndex] = useState(initialIndex);
   const [feedSoundOn, setFeedSoundOn] = useState(true);
@@ -602,7 +707,6 @@ function PortfolioFeedViewer({
   const commentsEndRef = useRef<HTMLDivElement>(null);
 
   const feedRef = useRef<HTMLDivElement>(null);
-  const videoRefs = useRef<Record<string, HTMLVideoElement | null>>({});
   const viewedPostsRef = useRef<Set<string>>(new Set());
 
   const currentPost = posts[currentIndex];
@@ -651,30 +755,6 @@ function PortfolioFeedViewer({
     return () => cancelAnimationFrame(raf1);
   }, []);
 
-  useEffect(() => {
-    Object.entries(videoRefs.current).forEach(([postId, video]) => {
-      if (!video) return;
-      const isActive = posts[currentIndex]?.id === postId;
-
-      if (isActive) {
-        video.muted = !feedSoundOn;
-        const playPromise = video.play();
-        if (playPromise && typeof playPromise.catch === 'function') {
-          playPromise.catch(() => {
-            video.muted = true;
-            setFeedSoundOn(false);
-            video.play().catch(() => {});
-          });
-        }
-      } else {
-        video.pause();
-        video.currentTime = 0;
-        video.muted = true;
-      }
-    });
-  }, [currentIndex, feedSoundOn, posts]);
-
-  // ✅ Enregistrer une vue réelle quand un post devient actif
   useEffect(() => {
     if (!currentPost?.id) return;
     if (viewedPostsRef.current.has(currentPost.id)) return;
@@ -842,6 +922,7 @@ function PortfolioFeedViewer({
         {posts.map((post, index) => {
           const isVideo = post.media_type === 'video';
           const isActive = index === currentIndex;
+          const poster = videoThumbnails[`post:${post.id}`];
 
           return (
             <div
@@ -852,27 +933,13 @@ function PortfolioFeedViewer({
             >
               <div className="absolute inset-0 flex items-center justify-center bg-black">
                 {isVideo ? (
-                  <video
-                    ref={(el) => { videoRefs.current[post.id] = el; }}
+                  <TikTokVideo
                     src={post.image_url}
-                    className="max-w-full max-h-full object-contain"
-                    loop
-                    playsInline
-                    autoPlay={isActive}
-                    muted={!feedSoundOn}
+                    active={isActive}
+                    soundOn={feedSoundOn}
+                    onSoundChange={setFeedSoundOn}
                     preload={isActive || index === currentIndex + 1 ? 'auto' : 'metadata'}
-                    controls={false}
-                    onLoadedData={(e) => {
-                      if (isActive) {
-                        const v = e.currentTarget;
-                        v.muted = !feedSoundOn;
-                        v.play().catch(() => {
-                          v.muted = true;
-                          setFeedSoundOn(false);
-                          v.play().catch(() => {});
-                        });
-                      }
-                    }}
+                    poster={poster}
                   />
                 ) : (
                   <img
@@ -1146,7 +1213,6 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
   const [videoThumbnails, setVideoThumbnails] = useState<Record<string, string>>({});
   const thumbJobsRef = useRef<Set<string>>(new Set());
 
-  // ✅ Photos masquées complètement par défaut
   const [photosRevealed, setPhotosRevealed] = useState(false);
   const [portfolioManagerPhotosRevealed, setPortfolioManagerPhotosRevealed] = useState(false);
 
@@ -1458,7 +1524,6 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
           });
         }
 
-        // ✅ Vues réelles depuis la table `views`
         const { data: viewsData } = await supabase
           .from('views')
           .select('target_id')
@@ -1486,7 +1551,7 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
       const postsWithCounts = (data || []).map((p: any) => ({
         ...p,
         like_count: likesCountMap[p.id] ?? 0,
-        view_count: viewsCountMap[p.id] ?? 0, // ✅ Vues réelles uniquement
+        view_count: viewsCountMap[p.id] ?? 0,
         comment_count: commentsCountMap[p.id] ?? 0,
       }));
 
@@ -2195,7 +2260,7 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
         </div>
       )}
 
-      {/* ✅ Vidéos (toujours visibles avec miniatures) */}
+      {/* Vidéos */}
       {videos.length > 0 && (
         <div className="px-3 pb-3">
           <div className="grid grid-cols-4 gap-1">
@@ -2231,7 +2296,6 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
                     {post.like_count || 0}
                   </div>
 
-                  {/* ✅ Vues réelles */}
                   <div className="absolute bottom-0.5 right-1 flex items-center gap-0.5 text-white text-[8px] drop-shadow">
                     <Eye className="w-2 h-2" />
                     {post.view_count || 0}
@@ -2243,7 +2307,7 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
         </div>
       )}
 
-      {/* ✅ Photos complètement masquées par défaut → bouton flèche « Voir les photos » */}
+      {/* Photos masquées par défaut */}
       {photos.length > 0 && (
         <div className="px-3 pb-3">
           {!photosRevealed ? (
@@ -2294,7 +2358,6 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
                         <Heart className="w-2 h-2 fill-white" />
                         {post.like_count || 0}
                       </div>
-                      {/* ✅ Vues réelles */}
                       <div className="absolute bottom-0.5 right-1 flex items-center gap-0.5 text-white text-[8px] drop-shadow">
                         <Eye className="w-2 h-2" />
                         {post.view_count || 0}
@@ -2406,7 +2469,6 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
               )}
             </button>
 
-            {/* ✅ Vidéos dans le gestionnaire (toujours visibles) */}
             {portfolioPosts.filter(p => p.media_type === 'video').length > 0 && (
               <div>
                 <p className="text-zinc-400 text-xs mb-1">Vidéos</p>
@@ -2444,7 +2506,6 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
               </div>
             )}
 
-            {/* ✅ Photos dans le gestionnaire (masquées par défaut) */}
             {portfolioPosts.filter(p => p.media_type !== 'video').length > 0 && (
               <div>
                 <div className="flex items-center justify-between mb-1">
@@ -2533,6 +2594,7 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
           onClose={() => setShowFeedViewer(false)}
           onPostDeleted={handlePostDeleted}
           onPostUpdated={handlePostUpdated}
+          videoThumbnails={videoThumbnails}
         />
       )}
 
