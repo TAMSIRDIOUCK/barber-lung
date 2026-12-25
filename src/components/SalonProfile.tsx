@@ -1501,7 +1501,7 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
   }, []);
 
   // ═══════════════════════════════════════════════════════════════
-  // 🔥 NAVIGATION STACK (ordre : du plus profond au moins profond)
+  // 🔥 NAVIGATION STACK
   // ═══════════════════════════════════════════════════════════════
 
   useEffect(() => {
@@ -2406,13 +2406,10 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
   const photos = portfolioPosts.filter((p) => p.media_type !== 'video');
   const videos = portfolioPosts.filter((p) => p.media_type === 'video');
 
-  // 🔥 Anneau dégradé Instagram
+  // 🔥 Anneau dégradé rouge/rose/violet/bleu façon Instagram
   const storyRingStyle: React.CSSProperties = {
     background:
       'conic-gradient(from 180deg at 50% 50%, #feda75 0deg, #fa7e1e 60deg, #d62976 120deg, #962fbf 200deg, #4f5bd5 280deg, #feda75 360deg)',
-  };
-  const seenRingStyle: React.CSSProperties = {
-    background: '#3f3f46',
   };
 
   return (
@@ -2420,6 +2417,7 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
       translate="no"
       className="bg-zinc-900 border border-zinc-700 rounded-2xl overflow-hidden mb-4"
     >
+      {/* En-tête */}
       <div className="flex items-center gap-3 p-3">
         <div className="relative flex-shrink-0">
           <div className="w-14 h-14 rounded-full overflow-hidden bg-zinc-800 border-2 border-zinc-700">
@@ -2467,90 +2465,71 @@ export default function SalonProfile({ userId }: SalonProfileProps) {
         </div>
       </div>
 
-      {/* ═══ 🔥 STORIES STYLE INSTAGRAM (bandeau circulaire) ═══ */}
-      {(stories.length > 0 || true) && (
-        <div className="px-3 pb-3">
-          <div className="flex gap-3 overflow-x-auto pb-1 scrollbar-none items-start">
-            {/* Bulle "+ Ajouter" */}
-            <button
-              onClick={openGallery}
-              disabled={uploadingStories}
-              className="flex flex-col items-center gap-1 flex-shrink-0 disabled:opacity-50"
-            >
-              <div className="relative w-16 h-16 rounded-full p-[2.5px]" style={seenRingStyle}>
-                <div className="w-full h-full rounded-full bg-zinc-900 flex items-center justify-center overflow-hidden">
-                  <div className="w-[54px] h-[54px] rounded-full bg-zinc-800 flex items-center justify-center border border-zinc-700">
-                    <Plus className="w-6 h-6 text-white" />
-                  </div>
-                </div>
-              </div>
-              <span className="text-[10px] text-zinc-300 max-w-[68px] truncate">
-                Ajouter
-              </span>
-            </button>
+      {/* ═══ 🔥 STORIES : cercle dégradé + bouton "+" à côté ═══ */}
+      <div className="px-3 pb-3">
+        <div className="flex items-center gap-3 overflow-x-auto pb-1 scrollbar-none">
+          {/* Bouton + Ajouter */}
+          <button
+            onClick={openGallery}
+            disabled={uploadingStories}
+            className="relative flex-shrink-0 active:scale-95 transition disabled:opacity-50"
+            aria-label="Ajouter une story"
+          >
+            <div className="w-16 h-16 rounded-full border-2 border-zinc-700 bg-zinc-800 flex items-center justify-center">
+              <Plus className="w-6 h-6 text-white" />
+            </div>
+            <div className="absolute -bottom-0.5 -right-0.5 w-5 h-5 rounded-full bg-emerald-500 border-2 border-zinc-900 flex items-center justify-center">
+              <Plus className="w-3 h-3 text-white" />
+            </div>
+          </button>
 
-            {/* Stories */}
-            {stories.map((story, i) => {
-              const isVideoStory =
-                story.media_type === 'video' ||
-                story.image_url.match(/\.(mp4|webm|mov|avi)$/i);
-              const poster = videoThumbnails[`story:${story.id}`];
-              const thumbSrc = isVideoStory ? poster : story.image_url;
+          {/* Cercles stories */}
+          {stories.map((story, i) => {
+            const isVideoStory =
+              story.media_type === 'video' ||
+              story.image_url.match(/\.(mp4|webm|mov|avi)$/i);
+            const poster = videoThumbnails[`story:${story.id}`];
+            const thumbSrc = isVideoStory ? poster : story.image_url;
 
-              return (
-                <button
-                  key={story.id}
-                  onClick={() => openStoryViewer(i)}
-                  className="flex flex-col items-center gap-1 flex-shrink-0 active:scale-95 transition"
+            return (
+              <button
+                key={story.id}
+                onClick={() => openStoryViewer(i)}
+                className="relative flex-shrink-0 active:scale-95 transition"
+                aria-label="Voir la story"
+              >
+                <div
+                  className="w-16 h-16 rounded-full p-[2.5px]"
+                  style={storyRingStyle}
                 >
-                  <div
-                    className="relative w-16 h-16 rounded-full p-[2.5px]"
-                    style={storyRingStyle}
-                  >
-                    <div className="w-full h-full rounded-full bg-zinc-900 p-[2px]">
-                      <div className="w-full h-full rounded-full overflow-hidden bg-zinc-800">
-                        {thumbSrc ? (
-                          <img
-                            src={thumbSrc}
-                            alt=""
-                            className="w-full h-full object-cover"
-                            draggable={false}
-                          />
-                        ) : (
-                          <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-zinc-800 to-zinc-900">
-                            <Play className="w-6 h-6 text-white/70 fill-white/70" />
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Badge vidéo */}
-                    {isVideoStory && (
-                      <div className="absolute bottom-0.5 right-0.5 w-5 h-5 rounded-full bg-black/70 border border-white/30 flex items-center justify-center">
-                        <Play className="w-2.5 h-2.5 fill-white text-white ml-[1px]" />
-                      </div>
-                    )}
-
-                    {/* Badge vues */}
-                    <div className="absolute -bottom-0.5 left-1/2 -translate-x-1/2 bg-black/80 border border-white/10 rounded-full px-1.5 py-[1px] flex items-center gap-0.5">
-                      <Eye className="w-2.5 h-2.5 text-white" />
-                      <span className="text-white text-[9px] font-semibold leading-none">
-                        {story.view_count || 0}
-                      </span>
+                  <div className="w-full h-full rounded-full bg-zinc-900 p-[2px]">
+                    <div className="w-full h-full rounded-full overflow-hidden bg-zinc-800">
+                      {thumbSrc ? (
+                        <img
+                          src={thumbSrc}
+                          alt=""
+                          className="w-full h-full object-cover"
+                          draggable={false}
+                        />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-zinc-800 to-zinc-900">
+                          <Play className="w-6 h-6 text-white/70 fill-white/70" />
+                        </div>
+                      )}
                     </div>
                   </div>
-                  <span className="text-[10px] text-zinc-300 max-w-[68px] truncate">
-                    {new Date(story.created_at).toLocaleTimeString('fr-FR', {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+
+                  {isVideoStory && (
+                    <div className="absolute bottom-1 right-1 w-5 h-5 rounded-full bg-black/70 border border-white/30 flex items-center justify-center">
+                      <Play className="w-2.5 h-2.5 fill-white text-white ml-[1px]" />
+                    </div>
+                  )}
+                </div>
+              </button>
+            );
+          })}
         </div>
-      )}
+      </div>
 
       {/* Stats */}
       <div className="flex items-center gap-3 px-3 py-2 border-y border-zinc-800 text-xs">
