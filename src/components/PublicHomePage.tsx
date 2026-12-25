@@ -148,10 +148,6 @@ function isVideoUrl(url?: string | null): boolean {
   return /\.(mp4|webm|mov|avi|m4v)(\?|#|$)/i.test(url);
 }
 
-// ═══════════════════════════════════════════════════════════════════
-// ✅ Capture d'une frame vidéo → dataURL (poster)
-// Fonctionne SANS authentification (URL publique du storage)
-// ═══════════════════════════════════════════════════════════════════
 async function captureVideoThumbnail(url: string): Promise<string | null> {
   return new Promise((resolve) => {
     let settled = false;
@@ -260,9 +256,6 @@ function SafeImage({
   );
 }
 
-// ═══════════════════════════════════════════════════════════════════
-// ✅ VideoPoster — affiche la miniature ou un fallback élégant
-// ═══════════════════════════════════════════════════════════════════
 function VideoPoster({
   poster,
   className = '',
@@ -288,7 +281,6 @@ function VideoPoster({
   );
 }
 
-// ── Composant StoryViewer ──
 function StoryViewer({
   stories,
   onClose,
@@ -597,7 +589,6 @@ function StoryViewer({
   );
 }
 
-// ── Composant principal ──
 export default function PublicHomePage({
   onNavigateToBooking,
   onNavigateToLogin,
@@ -654,12 +645,13 @@ export default function PublicHomePage({
 
   const [showHistory, setShowHistory] = useState(false);
 
+  // ✅ État du profil public + post ciblé
   const [showPublicProfile, setShowPublicProfile] = useState<string | null>(null);
   const [initialPostId, setInitialPostId] = useState<string | null>(null);
   const [initialPostIndex, setInitialPostIndex] = useState<number | null>(null);
   const [profileKey, setProfileKey] = useState(0);
 
-  // ✅ Miniatures vidéo (portfolio + stories)
+  // ✅ Cache des miniatures vidéo (persisté)
   const [videoThumbnails, setVideoThumbnails] = useState<Record<string, string>>(() => {
     try {
       const raw = localStorage.getItem('video_thumbnails_cache');
@@ -672,12 +664,10 @@ export default function PublicHomePage({
   });
   const thumbJobsRef = useRef<Set<string>>(new Set());
 
-  // Persistance des miniatures (dataURLs courtes)
   useEffect(() => {
     const keys = Object.keys(videoThumbnails);
     if (keys.length === 0) return;
     try {
-      // On garde seulement les 60 dernières pour éviter de saturer localStorage
       const entries = keys.slice(-60);
       const reduced: Record<string, string> = {};
       entries.forEach((k) => {
@@ -708,6 +698,7 @@ export default function PublicHomePage({
     return getStoryStatus(salonId, stories, viewedStories);
   }, [stories, viewedStories]);
 
+  // ✅ Ouvre le profil sans post ciblé
   const viewProfile = useCallback((salonId: string) => {
     setInitialPostId(null);
     setInitialPostIndex(null);
@@ -715,11 +706,21 @@ export default function PublicHomePage({
     setShowPublicProfile(salonId);
   }, []);
 
-  const viewProfileWithPost = useCallback((salonId: string, postId: string, postIndex?: number) => {
-    setInitialPostId(postId);
-    setInitialPostIndex(postIndex ?? null);
-    setProfileKey((k) => k + 1);
-    setShowPublicProfile(salonId);
+  // ✅ Ouvre le profil ET le feed directement sur le post cliqué
+  const viewProfileWithPost = useCallback(
+    (salonId: string, postId: string, postIndex?: number) => {
+      setInitialPostId(postId);
+      setInitialPostIndex(typeof postIndex === 'number' ? postIndex : null);
+      setProfileKey((k) => k + 1);
+      setShowPublicProfile(salonId);
+    },
+    []
+  );
+
+  const closePublicProfile = useCallback(() => {
+    setShowPublicProfile(null);
+    setInitialPostId(null);
+    setInitialPostIndex(null);
   }, []);
 
   const logStoryView = useCallback(async (storyId: string, profileId: string) => {
@@ -1531,8 +1532,6 @@ export default function PublicHomePage({
       });
       setPortfolioBySalon(portfolioMap);
 
-      // ✅ Générer miniatures vidéo SANS condition d'authentification
-      // pour toutes les vidéos du portfolio ET les stories vidéo
       const videoPosts = Object.values(portfolioMap).flat().filter((p) => p.media_type === 'video');
       const videoStories = storiesWithViewCounts.filter(
         (s) => s.media_type === 'video' || isVideoUrl(s.image_url)
@@ -1545,7 +1544,6 @@ export default function PublicHomePage({
 
       allVideoItems.slice(0, 40).forEach(async (item) => {
         if (thumbJobsRef.current.has(item.cacheKey)) return;
-        // Déjà en cache localStorage ?
         if (videoThumbnails[item.cacheKey]) {
           thumbJobsRef.current.add(item.cacheKey);
           return;
@@ -1637,7 +1635,6 @@ export default function PublicHomePage({
     loadData();
   }, [loadData]);
 
-  // ─── GÉOLOCALISATION ───
   const watchIdRef = useRef<number | null>(null);
   const [geoStatus, setGeoStatus] = useState<'idle' | 'requesting' | 'granted' | 'denied' | 'error'>('idle');
 
@@ -2624,7 +2621,7 @@ export default function PublicHomePage({
                       <div
                         key={post.id}
                         onClick={() => viewProfileWithPost(salon.id, post.id, idx)}
-                        className="relative flex-shrink-0 snap-start bg-zinc-800 cursor-pointer"
+                        className="relative flex-shrink-0 snap-start bg-zinc-800 cursor-pointer active:opacity-80 transition"
                         style={{ width: 'calc(33.333% - 2px)', aspectRatio: '1 / 1' }}
                         data-post-index={idx}
                       >
@@ -2912,6 +2909,7 @@ export default function PublicHomePage({
           <div className="flex items-center gap-2 flex-1 justify-end min-w-0">
             <div className="relative flex-1 max-w-[140px] sm:max-w-[240px] min-w-0">
               <input
+                ref={searchInputRef}
                 type="text"
                 placeholder="Rechercher..."
                 value={searchQuery}
@@ -3040,11 +3038,7 @@ export default function PublicHomePage({
               guestFollowingIds.has(showPublicProfile)
             }
             onFollowToggle={(id) => toggleFollow(id)}
-            onBack={() => {
-              setShowPublicProfile(null);
-              setInitialPostId(null);
-              setInitialPostIndex(null);
-            }}
+            onBack={closePublicProfile}
             onBook={(slug) => {
               if (slug) navigate(`/booking/${slug}`);
             }}

@@ -203,7 +203,16 @@ export function SalonPublicProfile({
 
   const [shareFeedback, setShareFeedback] = useState<string | null>(null);
 
-  const [videoThumbnails, setVideoThumbnails] = useState<Record<string, string>>({});
+  const [videoThumbnails, setVideoThumbnails] = useState<Record<string, string>>(() => {
+    try {
+      const raw = localStorage.getItem('video_thumbnails_cache');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch {}
+    return {};
+  });
   const thumbJobsRef = useRef<Set<string>>(new Set());
 
   const viewedPostsRef = useRef<Set<string>>(new Set());
@@ -470,6 +479,10 @@ export function SalonPublicProfile({
           .slice(0, 20)
           .forEach(async (p) => {
             if (thumbJobsRef.current.has(p.id)) return;
+            if (videoThumbnails[p.id]) {
+              thumbJobsRef.current.add(p.id);
+              return;
+            }
             thumbJobsRef.current.add(p.id);
             const thumb = await captureVideoThumbnail(p.image_url);
             if (!cancelled && thumb) {
@@ -549,7 +562,6 @@ export function SalonPublicProfile({
     if (hidden) return;
     if (feedIndex === null) return;
 
-    // Marquer qu'on fait un scroll programmé pour ignorer l'observer
     isProgrammaticScrollRef.current = true;
 
     const raf1 = requestAnimationFrame(() => {
@@ -568,7 +580,6 @@ export function SalonPublicProfile({
           behavior: 'instant' as ScrollBehavior,
         });
 
-        // Laisser un frame pour stabiliser puis relâcher le flag
         requestAnimationFrame(() => {
           isProgrammaticScrollRef.current = false;
         });
@@ -607,7 +618,6 @@ export function SalonPublicProfile({
     });
   }, [posts.length]);
 
-  // Nettoyage RAF
   useEffect(() => {
     return () => {
       if (scrollRafRef.current !== null) {
@@ -618,7 +628,7 @@ export function SalonPublicProfile({
   }, []);
 
   // ═══════════════════════════════════════════════════════
-  // ✅ ENREGISTRER UNE VUE RÉELLE QUAND ON AFFICHE UN POST
+  // ✅ ENREGISTRER UNE VUE RÉELLE
   // ═══════════════════════════════════════════════════════
   useEffect(() => {
     if (hidden) return;
@@ -1938,7 +1948,7 @@ export function SalonPublicProfile({
               <button
                 key={post.id}
                 onClick={() => openFeedAtPost(post.id)}
-                className="relative aspect-square bg-zinc-800 overflow-hidden"
+                className="relative aspect-square bg-zinc-800 overflow-hidden active:opacity-80 transition"
               >
                 <img
                   src={post.image_url}
@@ -1972,7 +1982,7 @@ export function SalonPublicProfile({
                 <button
                   key={post.id}
                   onClick={() => openFeedAtPost(post.id)}
-                  className="relative aspect-square bg-zinc-800 overflow-hidden"
+                  className="relative aspect-square bg-zinc-800 overflow-hidden active:opacity-80 transition"
                 >
                   {poster ? (
                     <img
