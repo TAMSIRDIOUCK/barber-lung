@@ -214,8 +214,11 @@ export function SalonPublicProfile({
   const savedScrollYRef = useRef<number>(0);
   const savedProfileTabRef = useRef<'grid' | 'reels'>('grid');
 
-  const observerRef = useRef<IntersectionObserver | null>(null);
+  // ✅ Scroll fluide : refs pour throttling
+  const scrollRafRef = useRef<number | null>(null);
+  const isProgrammaticScrollRef = useRef(false);
   const itemRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const feedIndexRef = useRef<number | null>(null);
 
   // ═══════════════════════════════════════════════════════
   // 🔥 NAVIGATION STACK
@@ -503,7 +506,7 @@ export function SalonPublicProfile({
   }, [salonId, isAuthenticated, currentUserId]);
 
   // ═══════════════════════════════════════════════════════
-  // 🔥 AUTO-OUVRIR LE FEED
+  // 🔥 AUTO-OUVRIR LE FEED (index exact)
   // ═══════════════════════════════════════════════════════
   useEffect(() => {
     if (hidden) return;
@@ -534,27 +537,41 @@ export function SalonPublicProfile({
     }
   }, [initialPostId, initialPostIndex, posts, hidden]);
 
+  // Sync feedIndexRef
+  useEffect(() => {
+    feedIndexRef.current = feedIndex;
+  }, [feedIndex]);
+
   // ═══════════════════════════════════════════════════════
-  // SCROLLER VERS LE POST CIBLÉ
+  // ✅ SCROLL INITIAL VERS LE POST CIBLE (fiable)
   // ═══════════════════════════════════════════════════════
   useEffect(() => {
     if (hidden) return;
     if (feedIndex === null) return;
 
+    // Marquer qu'on fait un scroll programmé pour ignorer l'observer
+    isProgrammaticScrollRef.current = true;
+
     const raf1 = requestAnimationFrame(() => {
       const raf2 = requestAnimationFrame(() => {
         const container = feedRef.current;
-        if (!container) return;
-
-        const target = itemRefs.current[feedIndex];
-        if (target) {
-          target.scrollIntoView({
-            behavior: 'instant' as ScrollBehavior,
-            block: 'start',
-          });
-        } else {
-          container.scrollTop = feedIndex * container.clientHeight;
+        if (!container) {
+          isProgrammaticScrollRef.current = false;
+          return;
         }
+
+        const containerHeight = container.clientHeight || window.innerHeight;
+        const targetTop = feedIndex * containerHeight;
+
+        container.scrollTo({
+          top: targetTop,
+          behavior: 'instant' as ScrollBehavior,
+        });
+
+        // Laisser un frame pour stabiliser puis relâcher le flag
+        requestAnimationFrame(() => {
+          isProgrammaticScrollRef.current = false;
+        });
       });
       return () => cancelAnimationFrame(raf2);
     });
@@ -563,52 +580,42 @@ export function SalonPublicProfile({
   }, [feedIndex, hidden]);
 
   // ═══════════════════════════════════════════════════════
-  // 🔥 INTERSECTION OBSERVER POUR LE FEED (fluide)
+  // 🔥 SCROLL HANDLER FLUIDE (calcul scrollTop throttlé)
   // ═══════════════════════════════════════════════════════
-  useEffect(() => {
-    if (hidden) return;
-    if (feedIndex === null) return;
+  const handleFeedScroll = useCallback(() => {
+    if (isProgrammaticScrollRef.current) return;
 
-    const container = feedRef.current;
-    if (!container) return;
+    if (scrollRafRef.current !== null) return;
 
-    const observer = new IntersectionObserver(
-      (entries) => {
-        let bestEntry: IntersectionObserverEntry | null = null;
-        let bestRatio = 0;
+    scrollRafRef.current = requestAnimationFrame(() => {
+      scrollRafRef.current = null;
 
-        for (const entry of entries) {
-          if (entry.isIntersecting && entry.intersectionRatio > bestRatio) {
-            bestRatio = entry.intersectionRatio;
-            bestEntry = entry;
-          }
-        }
+      const container = feedRef.current;
+      if (!container) return;
 
-        if (bestEntry !== null && bestRatio > 0.6) {
-          const idx = Number((bestEntry.target as HTMLElement).dataset.index);
-          if (!isNaN(idx) && idx !== feedIndex) {
-            setFeedIndex(idx);
-            setFeedSoundOn(true);
-          }
-        }
-      },
-      {
-        root: container,
-        threshold: [0, 0.25, 0.5, 0.75, 1],
+      const containerHeight = container.clientHeight || window.innerHeight;
+      if (containerHeight <= 0) return;
+
+      const idx = Math.round(container.scrollTop / containerHeight);
+      const clamped = Math.max(0, Math.min(posts.length - 1, idx));
+
+      if (clamped !== feedIndexRef.current) {
+        feedIndexRef.current = clamped;
+        setFeedIndex(clamped);
+        setFeedSoundOn(true);
       }
-    );
-
-    observerRef.current = observer;
-
-    itemRefs.current.forEach((el) => {
-      if (el) observer.observe(el);
     });
+  }, [posts.length]);
 
+  // Nettoyage RAF
+  useEffect(() => {
     return () => {
-      observer.disconnect();
-      observerRef.current = null;
+      if (scrollRafRef.current !== null) {
+        cancelAnimationFrame(scrollRafRef.current);
+        scrollRafRef.current = null;
+      }
     };
-  }, [feedIndex, hidden]);
+  }, []);
 
   // ═══════════════════════════════════════════════════════
   // ✅ ENREGISTRER UNE VUE RÉELLE QUAND ON AFFICHE UN POST
@@ -1421,7 +1428,7 @@ export function SalonPublicProfile({
   }
 
   // ═══════════════════════════════════════════════════════════
-  // 🔥 FEED VIEWER (style TikTok)
+  // 🔥 FEED VIEWER (style TikTok, scroll fluide)
   // ═══════════════════════════════════════════════════════════
   if (feedIndex !== null && posts[feedIndex]) {
     const currentPost = posts[feedIndex];
@@ -1469,11 +1476,11 @@ export function SalonPublicProfile({
 
         <div
           ref={feedRef}
-          className="h-full overflow-y-scroll snap-y snap-mandatory"
+          onScroll={handleFeedScroll}
+          className="h-full overflow-y-scroll"
           style={{
             scrollSnapType: 'y mandatory',
             WebkitOverflowScrolling: 'touch',
-            scrollBehavior: 'smooth',
           }}
         >
           {posts.map((post, index) => {
@@ -1489,8 +1496,8 @@ export function SalonPublicProfile({
                 }}
                 data-index={index}
                 data-feed-item
-                className="relative h-full w-full snap-start snap-always flex items-center justify-center"
-                style={{ scrollSnapAlign: 'start', height: '100vh' }}
+                className="relative w-full snap-start snap-always flex items-center justify-center"
+                style={{ scrollSnapAlign: 'start', height: '100dvh' }}
               >
                 <div className="absolute inset-0 flex items-center justify-center bg-black">
                   {postIsVideo ? (
@@ -1509,7 +1516,7 @@ export function SalonPublicProfile({
                       src={post.image_url}
                       alt=""
                       className="max-w-full max-h-full object-contain"
-                      loading="lazy"
+                      loading={Math.abs(index - feedIndex) <= 1 ? 'eager' : 'lazy'}
                       draggable={false}
                     />
                   )}
