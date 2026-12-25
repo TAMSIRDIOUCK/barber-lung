@@ -229,6 +229,11 @@ export function SalonPublicProfile({
   const itemRefs = useRef<(HTMLDivElement | null)[]>([]);
   const feedIndexRef = useRef<number | null>(null);
 
+  // ✅ Sync following avec initialFollowing (si parent change)
+  useEffect(() => {
+    setFollowing(initialFollowing);
+  }, [initialFollowing]);
+
   // ═══════════════════════════════════════════════════════
   // 🔥 NAVIGATION STACK
   // ═══════════════════════════════════════════════════════
@@ -1226,6 +1231,14 @@ export function SalonPublicProfile({
     }
   }, [salon, salonId]);
 
+  // ✅ Handler du bouton Suivre : bascule le visuel + délègue au parent
+  const handleFollowClick = useCallback(() => {
+    // Optimistic UI : bascule immédiatement le style du bouton
+    setFollowing((prev) => !prev);
+    // Le parent mettra à jour sa source de vérité (followingIds / guestFollowingIds)
+    onFollowToggle?.(salonId);
+  }, [onFollowToggle, salonId]);
+
   const isMyComment = useCallback(
     (comment: Comment): boolean => {
       if (
@@ -1795,11 +1808,11 @@ export function SalonPublicProfile({
             <div className="flex-1 pb-1">
               {!isOwnProfile && (
                 <button
-                  onClick={() => onFollowToggle?.(salonId)}
+                  onClick={handleFollowClick}
                   className={`w-full py-2 rounded-xl font-semibold text-sm transition flex items-center justify-center gap-1.5 ${
                     following
                       ? 'bg-zinc-800 text-white hover:bg-zinc-700'
-                      : 'bg-emerald-600 text-white hover:bg-emerald-700'
+                      : 'bg-blue-600 text-white hover:bg-blue-700'
                   }`}
                 >
                   {following ? (
