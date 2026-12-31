@@ -32,28 +32,99 @@ export function BarberManager({ userId, onSelect, selectedBarberName, onInvite }
   const [editName, setEditName] = useState('');
   const [showDeleted, setShowDeleted] = useState(false);
 
+  // ✅ Détecte les colonnes réellement présentes dans la table barbers
+  const [availableCols, setAvailableCols] = useState<{
+    user_id: boolean;
+    status: boolean;
+    created_at: boolean;
+  }>({ user_id: false, status: false, created_at: false });
+
   const loadBarbers = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
+      // 1. On charge d'abord les colonnes sûres (id, name, salon_user_id)
       const { data, error: fetchError } = await supabase
         .from('barbers')
-        .select('id, name, salon_user_id, user_id, status, created_at')
+        .select('id, name, salon_user_id')
         .eq('salon_user_id', userId)
         .order('id');
 
       if (fetchError) {
         console.error('[BarberManager] Erreur chargement:', fetchError);
-        setError('Impossible de charger les coiffeurs.');
+        setError(`Impossible de charger les coiffeurs : ${fetchError.message}`);
         return;
       }
 
-      const all = (data || []) as Barber[];
-      setBarbers(all.filter((b) => b.status !== 'deleted'));
-      setDeletedBarbers(all.filter((b) => b.status === 'deleted'));
-    } catch (e) {
+      const baseRows = (data || []) as Barber[];
+
+      // 2. On tente de récupérer les colonnes optionnelles une par une
+      const cols = { user_id: false, status: false, created_at: false };
+
+      // user_id
+      try {
+        const { data: dUserId, error: eUserId } = await supabase
+          .from('barbers')
+          .select('id, user_id')
+          .eq('salon_user_id', userId);
+        if (!eUserId && dUserId) {
+          cols.user_id = true;
+          const map = new Map(dUserId.map((r: any) => [r.id, r.user_id]));
+          baseRows.forEach((b) => { b.user_id = map.get(b.id) ?? null; });
+        } else {
+          console.warn('[BarberManager] Colonne user_id absente:', eUserId?.message);
+        }
+      } catch (e) {
+        console.warn('[BarberManager] user_id non lisible:', e);
+      }
+
+      // status
+      try {
+        const { data: dStatus, error: eStatus } = await supabase
+          .from('barbers')
+          .select('id, status')
+          .eq('salon_user_id', userId);
+        if (!eStatus && dStatus) {
+          cols.status = true;
+          const map = new Map(dStatus.map((r: any) => [r.id, r.status]));
+          baseRows.forEach((b) => { b.status = map.get(b.id) ?? 'active'; });
+        } else {
+          console.warn('[BarberManager] Colonne status absente:', eStatus?.message);
+        }
+      } catch (e) {
+        console.warn('[BarberManager] status non lisible:', e);
+      }
+
+      // created_at
+      try {
+        const { data: dCreated, error: eCreated } = await supabase
+          .from('barbers')
+          .select('id, created_at')
+          .eq('salon_user_id', userId);
+        if (!eCreated && dCreated) {
+          cols.created_at = true;
+          const map = new Map(dCreated.map((r: any) => [r.id, r.created_at]));
+          baseRows.forEach((b) => { b.created_at = map.get(b.id) ?? undefined; });
+        } else {
+          console.warn('[BarberManager] Colonne created_at absente:', eCreated?.message);
+        }
+      } catch (e) {
+        console.warn('[BarberManager] created_at non lisible:', e);
+      }
+
+      setAvailableCols(cols);
+
+      // 3. Sépare actifs / supprimés (si status existe)
+      if (cols.status) {
+        setBarbers(baseRows.filter((b) => b.status !== 'deleted'));
+        setDeletedBarbers(baseRows.filter((b) => b.status === 'deleted'));
+      } else {
+        setBarbers(baseRows);
+        setDeletedBarbers([]);
+      }
+    } catch (e: any) {
       console.error('[BarberManager] Exception:', e);
-      setError('Impossible de charger les coiffeurs.');
+      setError(e?.message || 'Impossible de charger les coiffeurs.');
     } finally {
       setLoading(false);
     }
@@ -83,14 +154,17 @@ export function BarberManager({ userId, onSelect, selectedBarberName, onInvite }
     setSaving(true);
     setError('');
     try {
+      // On n'insère que les colonnes sûres + celles détectées
+      const insertPayload: Record<string, any> = {
+        name,
+        salon_user_id: userId,
+      };
+      if (availableCols.status) insertPayload.status = 'active';
+      if (availableCols.created_at) insertPayload.created_at = new Date().toISOString();
+
       const { data, error: insertError } = await supabase
         .from('barbers')
-        .insert([{
-          name,
-          salon_user_id: userId,
-          status: 'active',
-          created_at: new Date().toISOString(),
-        }])
+        .insert([insertPayload])
         .select()
         .single();
 
@@ -109,14 +183,23 @@ export function BarberManager({ userId, onSelect, selectedBarberName, onInvite }
   const handleDelete = async (barber: Barber) => {
     if (!confirm(`Supprimer "${barber.name}" ?`)) return;
     try {
-      const { error: delError } = await supabase
-        .from('barbers')
-        .update({ status: 'deleted' })
-        .eq('id', barber.id);
-
-      if (delError) throw delError;
-      setBarbers((prev) => prev.filter((b) => b.id !== barber.id));
-      setDeletedBarbers((prev) => [...prev, { ...barber, status: 'deleted' }]);
+      if (availableCols.status) {
+        const { error: delError } = await supabase
+          .from('barbers')
+          .update({ status: 'deleted' })
+          .eq('id', barber.id);
+        if (delError) throw delError;
+        setBarbers((prev) => prev.filter((b) => b.id !== barber.id));
+        setDeletedBarbers((prev) => [...prev, { ...barber, status: 'deleted' }]);
+      } else {
+        // Pas de colonne status : suppression définitive
+        const { error: delError } = await supabase
+          .from('barbers')
+          .delete()
+          .eq('id', barber.id);
+        if (delError) throw delError;
+        setBarbers((prev) => prev.filter((b) => b.id !== barber.id));
+      }
       if (selectedBarberName === barber.name) onSelect(null);
       setActiveMenuId(null);
     } catch (e: any) {
@@ -131,7 +214,6 @@ export function BarberManager({ userId, onSelect, selectedBarberName, onInvite }
         .from('barbers')
         .update({ status: 'active' })
         .eq('id', barber.id);
-
       if (resError) throw resError;
       setDeletedBarbers((prev) => prev.filter((b) => b.id !== barber.id));
       setBarbers((prev) => [...prev, { ...barber, status: 'active' }]);
@@ -174,8 +256,9 @@ export function BarberManager({ userId, onSelect, selectedBarberName, onInvite }
   return (
     <div className="space-y-3">
       {error && (
-        <div className="bg-red-950/40 border border-red-800 rounded-xl p-3 text-sm text-red-300">
-          {error}
+        <div className="bg-red-950/40 border border-red-800 rounded-xl p-3 text-sm text-red-300 flex items-center justify-between gap-3">
+          <span>{error}</span>
+          <button onClick={loadBarbers} className="font-bold underline">Réessayer</button>
         </div>
       )}
 
@@ -208,12 +291,10 @@ export function BarberManager({ userId, onSelect, selectedBarberName, onInvite }
                 )}
               </button>
 
-              {/* Nom */}
               <p className="text-white text-xs font-medium mt-2 max-w-[80px] truncate text-center">
                 {barber.name}
               </p>
 
-              {/* Statut compte lié */}
               <p className="text-zinc-500 text-[10px] mt-0.5">
                 {barber.user_id ? 'Compte lié' : 'Non lié'}
               </p>
@@ -235,7 +316,6 @@ export function BarberManager({ userId, onSelect, selectedBarberName, onInvite }
                     className="absolute top-full right-0 mt-1 bg-zinc-800 rounded-lg shadow-lg border border-zinc-700 p-1 z-20 min-w-[160px]"
                     onClick={(e) => e.stopPropagation()}
                   >
-                    {/* ✅ Le bouton + pour inviter par code */}
                     {onInvite && (
                       <button
                         onClick={() => {
@@ -275,7 +355,7 @@ export function BarberManager({ userId, onSelect, selectedBarberName, onInvite }
           );
         })}
 
-        {/* ✅ Bouton + Ajouter (uniquement si pas en mode édition) */}
+        {/* Bouton + Ajouter */}
         {!showAddForm && (
           <button
             onClick={() => setShowAddForm(true)}
@@ -321,7 +401,7 @@ export function BarberManager({ userId, onSelect, selectedBarberName, onInvite }
       )}
 
       {/* Coiffeurs supprimés */}
-      {deletedBarbers.length > 0 && (
+      {deletedBarbers.length > 0 && availableCols.status && (
         <div className="mt-4">
           <button
             onClick={() => setShowDeleted((v) => !v)}
