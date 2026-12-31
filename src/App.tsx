@@ -328,9 +328,10 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
     }
   }, [isAuthenticated, authUser, isAdminUrl]);
 
+  // Un barber n'a ni page Revenus ni page Dépenses : ses revenus sont dans Services
   useEffect(() => {
     if (!isBarber) return;
-    if (currentPage === 'expenses') {
+    if (currentPage === 'expenses' || currentPage === 'revenue') {
       setCurrentPage('home');
     }
   }, [isBarber, currentPage]);
@@ -385,7 +386,7 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
       }
       if (!isAuthenticated || !authUser) { onNavigateToAuth('login'); return; }
 
-      if (isBarber && page === 'expenses') return;
+      if (isBarber && (page === 'expenses' || page === 'revenue')) return;
 
       const isPaidPage = page === 'revenue' || page === 'expenses' || page === 'bookings';
       if (isPaidPage && !hasActiveSubscription) {
@@ -550,37 +551,28 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
 
           {currentPage === 'home' && (
             <div className="space-y-8">
-              {!isBarber && (
+              <SalonProfile userId={authUser.id} />
+              <PromoBanner />
+              {!checkingBanner && !hasActiveBanner && (
+                <ReferralProgram userId={authUser.id} userName={authUser.fullName || authUser.email} />
+              )}
+              {isBarber ? (
+                <BarberRevenueView
+                  barberProfileId={authUser.id}
+                  showToast={(msg: string) => console.log('[barber]', msg)}
+                />
+              ) : (
                 <>
-                  <SalonProfile userId={authUser.id} />
-                  <PromoBanner />
-                  {!checkingBanner && !hasActiveBanner && (
-                    <ReferralProgram userId={authUser.id} userName={authUser.fullName || authUser.email} />
-                  )}
                   <ServiceSelector userId={authUser.id} salonName={salonName} authUser={authUser} onConfirm={handleServiceConfirm} />
                   <TransactionHistory userId={authUser.id} refreshTrigger={refreshTrigger} />
                 </>
-              )}
-              {isBarber && (
-                <div className="text-center py-12 text-zinc-500 text-sm">
-                  Utilisez l'onglet <span className="text-emerald-400 font-semibold">Revenus</span> pour voir vos invitations et commissions.
-                </div>
               )}
             </div>
           )}
 
           {currentPage === 'bookings' && <BookingSettingsPage userId={authUser.id} />}
 
-          {currentPage === 'revenue' && (
-            isBarber ? (
-              <BarberRevenueView
-                barberProfileId={authUser.id}
-                showToast={(msg: string) => console.log('[barber]', msg)}
-              />
-            ) : (
-              <RevenuePage userId={authUser.id} refreshTrigger={refreshTrigger} />
-            )
-          )}
+          {currentPage === 'revenue' && !isBarber && <RevenuePage userId={authUser.id} refreshTrigger={refreshTrigger} />}
 
           {currentPage === 'expenses' && !isBarber && <ExpensesPage userId={authUser.id} onExpenseAdded={handleExpenseAdded} />}
           {currentPage === 'admin' && !isBarber && <AdminPanel currentUserId={authUser.id} isAdmin={isAdmin} />}
@@ -610,22 +602,22 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
                 <span className={`text-[8px] font-medium ${currentPage === 'bookings' ? 'text-white' : 'text-zinc-600 group-hover:text-white'}`}>Reservations</span>
               </button>
 
-              <button onClick={() => navigateToPage('revenue')} className="flex flex-col items-center gap-0.5 px-2 py-1 group">
-                <div className={`p-1 rounded-xl transition-all flex items-center justify-center ${currentPage === 'revenue' ? 'bg-white' : 'group-hover:bg-white/10'}`}>
-                  <TrendingUp className={`w-5 h-5 ${currentPage === 'revenue' ? 'text-black' : 'text-zinc-600 group-hover:text-white'}`} />
-                </div>
-                <span className={`text-[8px] font-medium ${currentPage === 'revenue' ? 'text-white' : 'text-zinc-600 group-hover:text-white'}`}>
-                  Revenus
-                </span>
-              </button>
-
               {!isBarber && (
-                <button onClick={() => navigateToPage('expenses')} className="flex flex-col items-center gap-0.5 px-2 py-1 group">
-                  <div className={`p-1 rounded-xl transition-all flex items-center justify-center ${currentPage === 'expenses' ? 'bg-white' : 'group-hover:bg-white/10'}`}>
-                    <DollarSign className={`w-5 h-5 ${currentPage === 'expenses' ? 'text-black' : 'text-zinc-600 group-hover:text-white'}`} />
-                  </div>
-                  <span className={`text-[8px] font-medium ${currentPage === 'expenses' ? 'text-white' : 'text-zinc-600 group-hover:text-white'}`}>Depenses</span>
-                </button>
+                <>
+                  <button onClick={() => navigateToPage('revenue')} className="flex flex-col items-center gap-0.5 px-2 py-1 group">
+                    <div className={`p-1 rounded-xl transition-all flex items-center justify-center ${currentPage === 'revenue' ? 'bg-white' : 'group-hover:bg-white/10'}`}>
+                      <TrendingUp className={`w-5 h-5 ${currentPage === 'revenue' ? 'text-black' : 'text-zinc-600 group-hover:text-white'}`} />
+                    </div>
+                    <span className={`text-[8px] font-medium ${currentPage === 'revenue' ? 'text-white' : 'text-zinc-600 group-hover:text-white'}`}>Revenus</span>
+                  </button>
+
+                  <button onClick={() => navigateToPage('expenses')} className="flex flex-col items-center gap-0.5 px-2 py-1 group">
+                    <div className={`p-1 rounded-xl transition-all flex items-center justify-center ${currentPage === 'expenses' ? 'bg-white' : 'group-hover:bg-white/10'}`}>
+                      <DollarSign className={`w-5 h-5 ${currentPage === 'expenses' ? 'text-black' : 'text-zinc-600 group-hover:text-white'}`} />
+                    </div>
+                    <span className={`text-[8px] font-medium ${currentPage === 'expenses' ? 'text-white' : 'text-zinc-600 group-hover:text-white'}`}>Depenses</span>
+                  </button>
+                </>
               )}
             </div>
           </nav>
