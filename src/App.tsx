@@ -37,7 +37,6 @@ interface AppProps {
 }
 
 function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps) {
-  // ✅ Détection de /admin dès l'initialisation
   const isAdminUrl = useMemo(() => {
     const p = window.location.pathname;
     return p === '/admin' || p.startsWith('/admin/');
@@ -67,7 +66,6 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
 
   const [sessionRestored, setSessionRestored] = useState(false);
 
-  // ✅ Restauration de session au démarrage (getSession ne lève PAS d'erreur si vide)
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -76,7 +74,6 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
         if (cancelled) return;
 
         if (data?.session?.user) {
-          // Rafraîchir en arrière-plan SANS bloquer (ignore AuthSessionMissingError)
           supabase.auth.getUser().catch(() => {});
         }
       } catch (err) {
@@ -95,7 +92,6 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
     return () => subscription.unsubscribe();
   }, []);
 
-  // ✅ Ticket
   useEffect(() => {
     const path = window.location.pathname;
     const match = path.match(/^\/ticket\/(.+)$/);
@@ -195,7 +191,6 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
     checkActiveBanner();
   }, []);
 
-  // ✅ Chargement profil (role + account_type) — robuste face à AuthSessionMissingError
   useEffect(() => {
     let cancelled = false;
     setCheckingAdmin(true);
@@ -210,7 +205,6 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
 
     const loadUserProfile = async () => {
       try {
-        // ✅ On lit d'abord la session (pas d'erreur si vide, contrairement à getUser)
         const { data: sessionData } = await supabase.auth.getSession();
         if (!sessionData?.session?.user) {
           if (!cancelled) {
@@ -240,7 +234,6 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
         if (cancelled) return;
 
         if (error) {
-          // On log mais on ne bloque pas l'app
           console.error('[APP] Erreur lecture profil:', error);
         }
 
@@ -261,9 +254,6 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
           isAdminUrl,
         });
 
-        // ✅ Si on est sur /admin :
-        //    - si admin ou salon → afficher AdminPanel
-        //    - si barber → renvoyer vers home
         if (isAdminUrl) {
           if (validType === 'barber') {
             setShowPublicHome(false);
@@ -273,14 +263,12 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
             setBookingSlug(null);
             setCurrentPage('admin');
           } else {
-            // Ni admin ni salon → on renvoie sur le public
             setShowPublicHome(true);
             setCurrentPage('home');
           }
         }
       } catch (error: any) {
         if (cancelled) return;
-        // ✅ On ignore silencieusement AuthSessionMissingError (cas normal si déconnecté)
         if (
           error?.name === 'AuthSessionMissingError' ||
           error?.message?.includes('Auth session missing')
@@ -329,7 +317,6 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
     }
   };
 
-  // ✅ Authentification : si /admin, on force la page admin (et pas home)
   useEffect(() => {
     if (isAuthenticated && authUser) {
       setShowPublicHome(false);
@@ -343,7 +330,8 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
   }, [isAuthenticated, authUser, isAdminUrl]);
 
   useEffect(() => {
-    if (isBarber && (currentPage === 'revenue' || currentPage === 'expenses' || currentPage === 'admin')) {
+    if (!isBarber) return;
+    if (currentPage === 'expenses') {
       setCurrentPage('home');
     }
   }, [isBarber, currentPage]);
@@ -396,7 +384,9 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
       return;
     }
     if (!isAuthenticated || !authUser) { onNavigateToAuth('login'); return; }
-    if (isBarber && (page === 'revenue' || page === 'expenses')) return;
+
+    // ✅ Barber : bloqué uniquement sur 'expenses' ('admin' déjà géré plus haut)
+    if (isBarber && page === 'expenses') return;
 
     const isPaidPage = page === 'revenue' || page === 'expenses' || page === 'bookings';
     if (isPaidPage && !hasActiveSubscription) {
@@ -459,7 +449,6 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
     );
   }
 
-  // ✅ /admin sans session → spinner (on ne bascule PAS sur le public)
   if (isAdminUrl && !authUser) {
     return (
       <div className="min-h-[100dvh] bg-zinc-950 flex items-center justify-center">
@@ -502,7 +491,6 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
     );
   }
 
-  // ✅ Garde-fou : /admin accessible uniquement aux salons/admins
   if (isAdminUrl && isBarber) {
     window.history.replaceState({}, '', '/');
     setShowPublicHome(false);
@@ -561,15 +549,7 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
 
           {currentPage === 'home' && (
             <div className="space-y-8">
-              {/* ✅ Espace Barber : affiche ses revenus/commissions en haut */}
-              {isBarber ? (
-                <>
-                  <BarberRevenueView
-                    barberProfileId={authUser.id}
-                    showToast={(msg) => console.log('[barber]', msg)}
-                  />
-                </>
-              ) : (
+              {!isBarber && (
                 <>
                   <SalonProfile userId={authUser.id} />
                   <PromoBanner />
@@ -580,10 +560,27 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
                   <TransactionHistory userId={authUser.id} refreshTrigger={refreshTrigger} />
                 </>
               )}
+              {isBarber && (
+                <div className="text-center py-12 text-zinc-500 text-sm">
+                  Utilisez l'onglet <span className="text-emerald-400 font-semibold">Mes revenus</span> pour voir vos commissions et invitations.
+                </div>
+              )}
             </div>
           )}
+
           {currentPage === 'bookings' && <BookingSettingsPage userId={authUser.id} />}
-          {currentPage === 'revenue' && !isBarber && <RevenuePage userId={authUser.id} refreshTrigger={refreshTrigger} />}
+
+          {currentPage === 'revenue' && (
+            isBarber ? (
+              <BarberRevenueView
+                barberProfileId={authUser.id}
+                showToast={(msg: string) => console.log('[barber]', msg)}
+              />
+            ) : (
+              <RevenuePage userId={authUser.id} refreshTrigger={refreshTrigger} />
+            )
+          )}
+
           {currentPage === 'expenses' && !isBarber && <ExpensesPage userId={authUser.id} onExpenseAdded={handleExpenseAdded} />}
           {currentPage === 'admin' && !isBarber && <AdminPanel currentUserId={authUser.id} isAdmin={isAdmin} />}
         </main>
@@ -612,14 +609,14 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
                 <span className={`text-[8px] font-medium ${currentPage === 'bookings' ? 'text-white' : 'text-zinc-600 group-hover:text-white'}`}>Reservations</span>
               </button>
 
-              {!isBarber && (
-                <button onClick={() => navigateToPage('revenue')} className="flex flex-col items-center gap-0.5 px-2 py-1 group">
-                  <div className={`p-1 rounded-xl transition-all flex items-center justify-center ${currentPage === 'revenue' ? 'bg-white' : 'group-hover:bg-white/10'}`}>
-                    <TrendingUp className={`w-5 h-5 ${currentPage === 'revenue' ? 'text-black' : 'text-zinc-600 group-hover:text-white'}`} />
-                  </div>
-                  <span className={`text-[8px] font-medium ${currentPage === 'revenue' ? 'text-white' : 'text-zinc-600 group-hover:text-white'}`}>Revenus</span>
-                </button>
-              )}
+              <button onClick={() => navigateToPage('revenue')} className="flex flex-col items-center gap-0.5 px-2 py-1 group">
+                <div className={`p-1 rounded-xl transition-all flex items-center justify-center ${currentPage === 'revenue' ? 'bg-white' : 'group-hover:bg-white/10'}`}>
+                  <TrendingUp className={`w-5 h-5 ${currentPage === 'revenue' ? 'text-black' : 'text-zinc-600 group-hover:text-white'}`} />
+                </div>
+                <span className={`text-[8px] font-medium ${currentPage === 'revenue' ? 'text-white' : 'text-zinc-600 group-hover:text-white'}`}>
+                  {isBarber ? 'Mes revenus' : 'Revenus'}
+                </span>
+              </button>
 
               {!isBarber && (
                 <button onClick={() => navigateToPage('expenses')} className="flex flex-col items-center gap-0.5 px-2 py-1 group">
