@@ -1,6 +1,6 @@
 // src/components/BarberManager.tsx
 import { useState, useEffect, useCallback } from 'react';
-import { Plus, MoreHorizontal, Trash2, Edit2, UserPlus, Check, X, Scissors } from 'lucide-react';
+import { Plus, MoreHorizontal, Trash2, Edit2, UserPlus, X, Scissors } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 
 export interface Barber {
@@ -20,7 +20,6 @@ interface BarberManagerProps {
   onInvite?: (barber: { id: string; name: string }) => void;
 }
 
-// Colonnes candidates pour identifier le salon propriétaire
 const SALON_COL_CANDIDATES = [
   'user_id',
   'salon_user_id',
@@ -49,6 +48,8 @@ export function BarberManager({ userId, onSelect, selectedBarberName, onInvite }
   const [hasStatus, setHasStatus] = useState(false);
   const [hasPhoto, setHasPhoto] = useState(false);
   const [hasCreatedAt, setHasCreatedAt] = useState(false);
+  // ✅ IDs des profils qui ont réellement un access_code
+  const [linkedProfileIds, setLinkedProfileIds] = useState<Set<string>>(new Set());
 
   const loadBarbers = useCallback(async () => {
     setLoading(true);
@@ -69,6 +70,7 @@ export function BarberManager({ userId, onSelect, selectedBarberName, onInvite }
       if (allRows.length === 0) {
         setBarbers([]);
         setDeletedBarbers([]);
+        setLinkedProfileIds(new Set());
         return;
       }
 
@@ -80,6 +82,7 @@ export function BarberManager({ userId, onSelect, selectedBarberName, onInvite }
       const foundSalonCol = SALON_COL_CANDIDATES.find((c) => keys.includes(c)) || null;
       setSalonCol(foundSalonCol);
 
+      // Filtre les barbers du salon : soit user_id = userId, soit ceux sans user_id (pas encore invités)
       let mine = foundSalonCol
         ? allRows.filter((b) => String(b[foundSalonCol]) === String(userId))
         : allRows;
@@ -94,6 +97,24 @@ export function BarberManager({ userId, onSelect, selectedBarberName, onInvite }
       } else {
         setBarbers(mine);
         setDeletedBarbers([]);
+      }
+
+      // ✅ Charge les profils qui ont un access_code (donc réellement invités)
+      try {
+        const { data: profs } = await supabase
+          .from('profiles4')
+          .select('id, access_code')
+          .not('access_code', 'is', null);
+
+        const set = new Set<string>();
+        (profs || []).forEach((p: any) => {
+          if (p.access_code && String(p.access_code).trim().length > 0) {
+            set.add(String(p.id));
+          }
+        });
+        setLinkedProfileIds(set);
+      } catch (e) {
+        console.warn('[BarberManager] Impossible de charger profiles4:', e);
       }
     } catch (e: any) {
       console.error('[BarberManager] Exception:', e);
@@ -120,21 +141,12 @@ export function BarberManager({ userId, onSelect, selectedBarberName, onInvite }
 
   const handleAdd = async () => {
     const name = newName.trim();
-    if (!name) {
-      setError('Nom requis');
-      return;
-    }
-    if (!salonCol) {
-      setError("Impossible de déterminer la colonne du salon dans la table barbers.");
-      return;
-    }
+    if (!name) { setError('Nom requis'); return; }
+    if (!salonCol) { setError("Impossible de déterminer la colonne du salon dans la table barbers."); return; }
     setSaving(true);
     setError('');
     try {
-      const payload: Record<string, any> = {
-        name,
-        [salonCol]: userId,
-      };
+      const payload: Record<string, any> = { name, [salonCol]: userId };
       if (hasPhoto && newPhoto.trim()) payload.photo = newPhoto.trim();
       if (hasStatus) payload.status = 'active';
       if (hasCreatedAt) payload.created_at = new Date().toISOString();
@@ -242,12 +254,14 @@ export function BarberManager({ userId, onSelect, selectedBarberName, onInvite }
         </div>
       )}
 
-      {/* Grille compacte et responsive, sans fond lourd */}
       <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-2 sm:gap-3">
         {barbers.map((barber) => {
           const isSelected = selectedBarberName === barber.name;
           const isMenuOpen = activeMenuId === barber.id;
-          const isLinked = !!barber.user_id;
+          // ✅ Lié uniquement si le coiffeur a un user_id ET que ce user_id a un access_code dans profiles4
+          const isLinked =
+            !!barber.user_id &&
+            linkedProfileIds.has(String(barber.user_id));
 
           return (
             <div
@@ -258,7 +272,6 @@ export function BarberManager({ userId, onSelect, selectedBarberName, onInvite }
                   : 'border-zinc-800 hover:border-zinc-600'
               }`}
             >
-              {/* Bouton sélection : photo + nom + statut */}
               <button
                 onClick={() => onSelect(isSelected ? null : barber)}
                 className="w-full flex flex-col items-center text-center"
@@ -279,7 +292,7 @@ export function BarberManager({ userId, onSelect, selectedBarberName, onInvite }
                   {barber.name}
                 </p>
 
-                {/* Statut : Invité en vert / Non invité en gris */}
+                {/* ✅ Statut : Invité en vert / Non invité en gris */}
                 <span className={`mt-0.5 text-[10px] font-medium ${
                   isLinked ? 'text-green-400' : 'text-zinc-500'
                 }`}>
@@ -287,7 +300,6 @@ export function BarberManager({ userId, onSelect, selectedBarberName, onInvite }
                 </span>
               </button>
 
-              {/* Menu 3 points */}
               <div className="barber-menu-container absolute top-1 right-1">
                 <button
                   onClick={(e) => {
@@ -345,7 +357,6 @@ export function BarberManager({ userId, onSelect, selectedBarberName, onInvite }
           );
         })}
 
-        {/* Carte + Ajouter compacte */}
         {!showAddForm && (
           <button
             onClick={() => setShowAddForm(true)}
@@ -357,7 +368,6 @@ export function BarberManager({ userId, onSelect, selectedBarberName, onInvite }
         )}
       </div>
 
-      {/* Formulaire d'ajout */}
       {showAddForm && (
         <div className="border border-zinc-800 rounded-xl p-3 space-y-2.5">
           <div className="flex items-center gap-2">
@@ -399,7 +409,6 @@ export function BarberManager({ userId, onSelect, selectedBarberName, onInvite }
         </div>
       )}
 
-      {/* Coiffeurs supprimés */}
       {deletedBarbers.length > 0 && hasStatus && (
         <div>
           <button
@@ -426,7 +435,6 @@ export function BarberManager({ userId, onSelect, selectedBarberName, onInvite }
         </div>
       )}
 
-      {/* Modal d'édition */}
       {editBarber && (
         <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4" onClick={() => setEditBarber(null)}>
           <div className="bg-zinc-900 rounded-2xl p-6 max-w-md w-full border border-zinc-700" onClick={(e) => e.stopPropagation()}>

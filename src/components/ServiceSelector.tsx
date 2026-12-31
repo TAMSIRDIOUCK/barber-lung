@@ -148,7 +148,7 @@ function EditModal({ item, type, onSave, onClose }: {
   );
 }
 
-// ✅ Modal d'invitation de barber — détecte automatiquement la bonne colonne de code
+// ✅ Modal d'invitation : cherche le code dans profiles4.access_code
 function InviteBarberModal({ userId, barberName, barberId, onClose, onSuccess }: {
   userId: string; barberName?: string; barberId?: string; onClose: () => void; onSuccess?: () => void;
 }) {
@@ -163,90 +163,74 @@ function InviteBarberModal({ userId, barberName, barberId, onClose, onSuccess }:
     setError('');
 
     try {
-      // 1. Détecter la colonne de code dans barber_invitations
-      const { data: sampleRows, error: sampleError } = await supabase
-        .from('barber_invitations')
-        .select('*')
-        .limit(1);
-
-      if (sampleError) throw sampleError;
-
-      const keys = sampleRows && sampleRows.length > 0 ? Object.keys(sampleRows[0]) : [];
-      const codeColCandidates = ['invite_code', 'code', 'access_code', 'invitation_code', 'barber_code'];
-      const codeCol = codeColCandidates.find((c) => keys.includes(c));
-
-      if (!codeCol) {
-        setError('Colonne de code introuvable dans barber_invitations');
-        setLoading(false);
-        return;
-      }
-
-      // 2. Chercher l'invitation
-      const { data: invitation, error: invError } = await supabase
-        .from('barber_invitations')
-        .select('*')
-        .ilike(codeCol, trimmed)
+      // 1. Chercher l'utilisateur (barber) dans profiles4 par son access_code
+      const { data: profile, error: profError } = await supabase
+        .from('profiles4')
+        .select('id, email, access_code')
+        .ilike('access_code', trimmed)
         .maybeSingle();
 
-      if (invError) throw invError;
+      if (profError) throw profError;
 
-      if (!invitation) {
+      if (!profile || !profile.id) {
         setError("Code d'invitation invalide");
         setLoading(false);
         return;
       }
 
-      const status = invitation.status;
-      if (status === 'accepted' || status === 'used' || status === 'active') {
-        setError("Ce code a déjà été utilisé");
-        setLoading(false);
-        return;
-      }
+      const barberUserId = profile.id;
 
-      if (invitation.expires_at && new Date(invitation.expires_at) < new Date()) {
-        setError("Ce code d'invitation a expiré");
-        setLoading(false);
-        return;
-      }
-
-      // 3. Mettre à jour l'invitation (uniquement les colonnes existantes)
-      const updatePayload: Record<string, any> = {};
-      if (keys.includes('status')) updatePayload.status = 'active';
-      if (keys.includes('accepted_at')) updatePayload.accepted_at = new Date().toISOString();
-      if (keys.includes('salon_user_id')) updatePayload.salon_user_id = userId;
-
-      if (Object.keys(updatePayload).length > 0) {
-        const { error: updateError } = await supabase
-          .from('barber_invitations')
-          .update(updatePayload)
-          .eq('id', invitation.id);
-        if (updateError) throw updateError;
-      }
-
-      // 4. Lier le barber dans la table barbers (colonne user_id = salon propriétaire)
-      const barberUserId = invitation.barber_user_id || invitation.user_id || null;
-
+      // 2. Si on a un barberId (coiffeur existant dans barbers), on lie son user_id
       if (barberId) {
-        const barberUpdate: Record<string, any> = {};
-        if (barberUserId) barberUpdate.user_id = barberUserId;
-        if (Object.keys(barberUpdate).length > 0) {
-          await supabase.from('barbers').update(barberUpdate).eq('id', barberId);
+        const { data: updated, error: upErr } = await supabase
+          .from('barbers')
+          .update({ user_id: barberUserId })
+          .eq('id', barberId)
+          .select('id');
+
+        if (upErr) throw upErr;
+        if (!updated || updated.length === 0) {
+          throw new Error("Impossible de lier le coiffeur (droits Supabase)");
         }
-      } else if (barberUserId) {
+      } else {
+        // Sinon, créer le barber dans la table barbers
         const { data: existing } = await supabase
           .from('barbers')
           .select('id')
-          .eq('user_id', userId)
+          .eq('user_id', barberUserId)
           .maybeSingle();
 
         if (!existing) {
-          await supabase.from('barbers').insert([{
-            user_id: userId,
-            name: barberName || invitation.barber_name || invitation.name || 'Barber',
-            status: 'active',
+          const { error: insErr } = await supabase.from('barbers').insert([{
+            user_id: barberUserId,
+            name: barberName || 'Barber',
             created_at: new Date().toISOString(),
           }]);
+          if (insErr) throw insErr;
         }
+      }
+
+      // 3. Marquer l'invitation comme acceptée si elle existe dans barber_invitations
+      try {
+        const { data: invRows } = await supabase
+          .from('barber_invitations')
+          .select('*')
+          .limit(1);
+
+        if (invRows && invRows.length > 0) {
+          const keys = Object.keys(invRows[0]);
+          const codeColCandidates = ['invite_code', 'code', 'access_code', 'invitation_code', 'barber_code'];
+          const codeCol = codeColCandidates.find((c) => keys.includes(c));
+          if (codeCol) {
+            const updatePayload: Record<string, any> = {};
+            if (keys.includes('status')) updatePayload.status = 'active';
+            if (keys.includes('accepted_at')) updatePayload.accepted_at = new Date().toISOString();
+            if (keys.includes('salon_user_id')) updatePayload.salon_user_id = userId;
+            await supabase.from('barber_invitations').update(updatePayload).ilike(codeCol, trimmed);
+          }
+        }
+      } catch {
+        // Table barber_invitations optionnelle — on ignore
       }
 
       onSuccess?.();
@@ -639,7 +623,6 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
             <button onClick={resetAll} className="text-zinc-400 text-sm hover:text-white transition">← Retour aux catégories</button>
           </div>
 
-          {/* Coiffeurs */}
           <div>
             <h4 className="text-white text-base sm:text-xl font-bold mb-3 sm:mb-4">
               Choisissez un coiffeur : <span className="text-zinc-500 text-sm font-normal">(optionnel)</span>
