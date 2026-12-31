@@ -148,9 +148,9 @@ function EditModal({ item, type, onSave, onClose }: {
   );
 }
 
-// ✅ Modal d'invitation de barber — utilise directement la table barber_invitations
-function InviteBarberModal({ userId, onClose, onSuccess }: {
-  userId: string; onClose: () => void; onSuccess?: () => void;
+// ✅ Modal d'invitation de barber (appelé depuis les 3 points de chaque coiffeur)
+function InviteBarberModal({ userId, barberName, barberId, onClose, onSuccess }: {
+  userId: string; barberName?: string; barberId?: string; onClose: () => void; onSuccess?: () => void;
 }) {
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
@@ -178,7 +178,7 @@ function InviteBarberModal({ userId, onClose, onSuccess }: {
         return;
       }
 
-      if (invitation.status === 'accepted' || invitation.status === 'used') {
+      if (invitation.status === 'accepted' || invitation.status === 'used' || invitation.status === 'active') {
         setError("Ce code a déjà été utilisé");
         setLoading(false);
         return;
@@ -190,11 +190,11 @@ function InviteBarberModal({ userId, onClose, onSuccess }: {
         return;
       }
 
-      // 2. Marquer l'invitation comme acceptée
+      // 2. Marquer l'invitation comme acceptée/active
       const { error: updateError } = await supabase
         .from('barber_invitations')
         .update({
-          status: 'accepted',
+          status: 'active',
           accepted_at: new Date().toISOString(),
           salon_user_id: userId,
         })
@@ -202,9 +202,19 @@ function InviteBarberModal({ userId, onClose, onSuccess }: {
 
       if (updateError) throw updateError;
 
-      // 3. Créer le barber dans la table barbers s'il n'existe pas déjà
+      // 3. Lier le barber existant (ou le créer) dans la table barbers
       const barberUserId = invitation.barber_user_id || invitation.user_id || null;
-      if (barberUserId) {
+
+      // Si un barberId est fourni (coiffeur déjà créé côté salon), on met à jour son user_id
+      if (barberId) {
+        await supabase
+          .from('barbers')
+          .update({
+            user_id: barberUserId,
+            status: 'active',
+          })
+          .eq('id', barberId);
+      } else if (barberUserId) {
         const { data: existing } = await supabase
           .from('barbers')
           .select('id')
@@ -216,7 +226,7 @@ function InviteBarberModal({ userId, onClose, onSuccess }: {
           await supabase.from('barbers').insert([{
             user_id: barberUserId,
             salon_user_id: userId,
-            name: invitation.barber_name || invitation.name || 'Barber',
+            name: barberName || invitation.barber_name || invitation.name || 'Barber',
             status: 'active',
             created_at: new Date().toISOString(),
           }]);
@@ -241,12 +251,12 @@ function InviteBarberModal({ userId, onClose, onSuccess }: {
             <div className="w-10 h-10 bg-white rounded-xl flex items-center justify-center">
               <UserPlus className="w-5 h-5 text-black" />
             </div>
-            <h3 className="text-xl font-bold text-white">Inviter un barber</h3>
+            <h3 className="text-xl font-bold text-white">Inviter {barberName || 'un barber'}</h3>
           </div>
           <button onClick={onClose} className="text-gray-400 hover:text-white"><X className="w-5 h-5" /></button>
         </div>
         <p className="text-zinc-400 text-sm mb-4">
-          Saisissez le code d'invitation que le barber vous a transmis. L'invitation sera établie automatiquement.
+          Saisissez le code d'invitation que le barber vous a transmis. L'invitation sera liée à ce coiffeur et ses prestations remonteront automatiquement sur sa page.
         </p>
         <div className="space-y-4">
           <div>
@@ -288,7 +298,7 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
   const [editModal, setEditModal] = useState<{ item: any; type: 'service' | 'product' | 'soin' | 'teinture'; category?: string } | null>(null);
   const [activeMenuId, setActiveMenuId] = useState<string | null>(null);
   const [addModal, setAddModal] = useState<{ type: string; onAdd: (name: string, price: number) => Promise<string | null>; placeholder: string } | null>(null);
-  const [inviteBarberModal, setInviteBarberModal] = useState(false);
+  const [inviteBarberModal, setInviteBarberModal] = useState<{ barberName?: string; barberId?: string } | null>(null);
   const ticketRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -298,6 +308,8 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
   const [productOptions, setProductOptions] = useState<ProductOption[]>([]);
   const [soinOptions, setSoinOptions] = useState<SoinOption[]>([]);
   const [teintureSuppOptions, setTeintureSuppOptions] = useState<TeintureSuppOption[]>([]);
+  // ✅ Liste des barbers du salon pour afficher le menu d'invitation sur chacun
+  const [barbers, setBarbers] = useState<{ id: string; name: string; user_id?: string | null; status?: string }[]>([]);
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
@@ -310,11 +322,12 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
   useEffect(() => {
     const load = async () => {
       setLoading(true);
-      const [{ data: svcs }, { data: prods }, { data: soins }, { data: teints }] = await Promise.all([
+      const [{ data: svcs }, { data: prods }, { data: soins }, { data: teints }, { data: brbs }] = await Promise.all([
         supabase.from('catalogue_services').select('*').eq('user_id', userId).order('id'),
         supabase.from('catalogue_produits').select('*').eq('user_id', userId).order('id'),
         supabase.from('catalogue_soins').select('*').eq('user_id', userId).order('id'),
         supabase.from('catalogue_teintures_supp').select('*').eq('user_id', userId).order('id'),
+        supabase.from('barbers').select('id, name, user_id, status').eq('salon_user_id', userId).order('id'),
       ]);
       if (svcs) {
         const grouped: Record<string, Service[]> = { coupeAdulte: [], coupeEnfant: [], teinture: [], produitSeul: [] };
@@ -328,6 +341,7 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
       if (prods) setProductOptions(prods.map((p: any) => ({ id: p.id, name: p.name, price: p.price })));
       if (soins) setSoinOptions(soins.map((s: any) => ({ id: s.id, name: s.name, price: s.price })));
       if (teints) setTeintureSuppOptions(teints.map((t: any) => ({ id: t.id, name: t.name, price: t.price })));
+      if (brbs) setBarbers(brbs as any[]);
       setLoading(false);
     };
     load();
@@ -471,6 +485,8 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
     setIsSubmitting(true);
     const now = new Date();
     try {
+      // ✅ Enregistrement de la prestation : on stocke le nom du barber ET son user_id
+      // pour que la prestation remonte automatiquement sur la page du barber (BarberRevenueView filtre par barber_name).
       const { error: insertError } = await supabase.from('transactions').insert([{
         service_name: selectedService.name,
         barber_name: selectedBarber ?? 'Non défini',
@@ -481,6 +497,21 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
         user_id: userId,
       }]);
       if (insertError) throw insertError;
+
+      // ✅ Si un barber est sélectionné, on enregistre aussi une trace liée à son compte
+      if (selectedBarber) {
+        const barberObj = barbers.find((b) => b.name === selectedBarber);
+        if (barberObj?.user_id) {
+          await supabase.from('barber_transactions').insert([{
+            barber_user_id: barberObj.user_id,
+            salon_user_id: userId,
+            barber_name: selectedBarber,
+            service_name: selectedService.name,
+            amount: totalAmount,
+            transaction_date: now.toISOString(),
+          }]).then(() => { /* table optionnelle, on ignore si absente */ });
+        }
+      }
 
       const newTicket = {
         receiptNumber: 'T' + Date.now().toString().slice(-6),
@@ -618,12 +649,71 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
               <h4 className="text-white text-base sm:text-xl font-bold">
                 Choisissez un coiffeur : <span className="text-zinc-500 text-sm font-normal">(optionnel)</span>
               </h4>
-              <button onClick={() => setInviteBarberModal(true)}
+              <button onClick={() => setInviteBarberModal({})}
                 className="flex items-center gap-1.5 text-zinc-400 hover:text-white text-sm transition bg-zinc-800 hover:bg-zinc-700 px-3 py-1.5 rounded-lg"
                 title="Inviter un barber par code">
                 <Plus className="w-4 h-4" /> Inviter
               </button>
             </div>
+
+            {/* ✅ Liste des coiffeurs du salon — chaque coiffeur a ses 3 points avec "Inviter par code" */}
+            {barbers.length > 0 && (
+              <div className="mb-4 space-y-2">
+                {barbers.map((b) => {
+                  const isSelected = selectedBarber === b.name;
+                  const isMenuOpen = activeMenuId === `barber-${b.id}`;
+                  return (
+                    <div
+                      key={b.id}
+                      onClick={() => setSelectedBarber(isSelected ? null : b.name)}
+                      className={`relative flex items-center justify-between bg-zinc-900 border rounded-xl p-3 cursor-pointer transition ${
+                        isSelected ? 'border-green-500 bg-green-950/20' : 'border-zinc-700 hover:border-zinc-500'
+                      }`}
+                    >
+                      <div className="flex items-center gap-3">
+                        <div className={`w-8 h-8 rounded-full flex items-center justify-center ${isSelected ? 'bg-green-500 text-black' : 'bg-zinc-800 text-white'}`}>
+                          {isSelected ? <Check className="w-4 h-4" /> : <Scissors className="w-4 h-4" />}
+                        </div>
+                        <div>
+                          <p className="text-white font-semibold text-sm">{b.name}</p>
+                          <p className="text-zinc-500 text-xs">
+                            {b.user_id ? 'Compte lié' : 'Pas encore lié à un compte'}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="relative" ref={isMenuOpen ? menuRef : null}>
+                        <button
+                          onClick={(e) => { e.stopPropagation(); setActiveMenuId(isMenuOpen ? null : `barber-${b.id}`); }}
+                          className="p-1.5 rounded-full hover:bg-zinc-800 transition-colors"
+                        >
+                          <MoreHorizontal className="w-5 h-5 text-zinc-400" />
+                        </button>
+
+                        {isMenuOpen && (
+                          <div
+                            className="absolute top-full right-0 mt-1 bg-zinc-800 rounded-lg shadow-lg border border-zinc-700 p-1 z-10 min-w-[150px]"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            {/* ✅ L'icône + (Plus) qui ouvre le modal d'invitation par code */}
+                            <button
+                              onClick={() => {
+                                setInviteBarberModal({ barberName: b.name, barberId: b.id });
+                                setActiveMenuId(null);
+                              }}
+                              className="w-full text-left px-3 py-2 text-sm text-white hover:bg-zinc-700 rounded-md transition flex items-center gap-2"
+                            >
+                              <Plus className="w-3 h-3" /> Inviter par code
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
             <BarberManager
               userId={userId}
               onSelect={(barber) => {
@@ -880,7 +970,12 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
       )}
 
       {inviteBarberModal && (
-        <InviteBarberModal userId={userId} onClose={() => setInviteBarberModal(false)} />
+        <InviteBarberModal
+          userId={userId}
+          barberName={inviteBarberModal.barberName}
+          barberId={inviteBarberModal.barberId}
+          onClose={() => setInviteBarberModal(null)}
+        />
       )}
     </div>
   );
