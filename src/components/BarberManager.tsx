@@ -7,7 +7,8 @@ export interface Barber {
   id: string;
   name: string;
   photo?: string | null;
-  user_id?: string | null;
+  user_id?: string | null;         // salon propriétaire
+  barber_user_id?: string | null;  // compte lié du barber
   status?: string;
   created_at?: string;
   [key: string]: any;
@@ -48,6 +49,7 @@ export function BarberManager({ userId, onSelect, selectedBarberName, onInvite }
   const [hasStatus, setHasStatus] = useState(false);
   const [hasPhoto, setHasPhoto] = useState(false);
   const [hasCreatedAt, setHasCreatedAt] = useState(false);
+  const [hasBarberUserId, setHasBarberUserId] = useState(false);
   // ✅ IDs des profils qui ont réellement un access_code
   const [linkedProfileIds, setLinkedProfileIds] = useState<Set<string>>(new Set());
 
@@ -78,11 +80,12 @@ export function BarberManager({ userId, onSelect, selectedBarberName, onInvite }
       setHasStatus(keys.includes('status'));
       setHasPhoto(keys.includes('photo'));
       setHasCreatedAt(keys.includes('created_at'));
+      setHasBarberUserId(keys.includes('barber_user_id'));
 
       const foundSalonCol = SALON_COL_CANDIDATES.find((c) => keys.includes(c)) || null;
       setSalonCol(foundSalonCol);
 
-      // Filtre les barbers du salon : soit user_id = userId, soit ceux sans user_id (pas encore invités)
+      // Filtre les barbers du salon : user_id = salon propriétaire
       let mine = foundSalonCol
         ? allRows.filter((b) => String(b[foundSalonCol]) === String(userId))
         : allRows;
@@ -99,22 +102,22 @@ export function BarberManager({ userId, onSelect, selectedBarberName, onInvite }
         setDeletedBarbers([]);
       }
 
-      // ✅ Charge les profils qui ont un access_code (donc réellement invités)
+      // ✅ Charge les profils qui ont un access_code via RPC SECURITY DEFINER
       try {
-        const { data: profs } = await supabase
-          .from('profiles4')
-          .select('id, access_code')
-          .not('access_code', 'is', null);
+        const { data: profs, error: rpcErr } = await supabase
+          .rpc('list_linked_barber_profiles');
 
-        const set = new Set<string>();
-        (profs || []).forEach((p: any) => {
-          if (p.access_code && String(p.access_code).trim().length > 0) {
-            set.add(String(p.id));
-          }
-        });
-        setLinkedProfileIds(set);
+        if (rpcErr) {
+          console.warn('[BarberManager] RPC list_linked_barber_profiles:', rpcErr);
+        } else {
+          const set = new Set<string>();
+          (profs || []).forEach((p: any) => {
+            if (p && p.id) set.add(String(p.id));
+          });
+          setLinkedProfileIds(set);
+        }
       } catch (e) {
-        console.warn('[BarberManager] Impossible de charger profiles4:', e);
+        console.warn('[BarberManager] Impossible de charger les profils liés:', e);
       }
     } catch (e: any) {
       console.error('[BarberManager] Exception:', e);
@@ -258,10 +261,9 @@ export function BarberManager({ userId, onSelect, selectedBarberName, onInvite }
         {barbers.map((barber) => {
           const isSelected = selectedBarberName === barber.name;
           const isMenuOpen = activeMenuId === barber.id;
-          // ✅ Lié uniquement si le coiffeur a un user_id ET que ce user_id a un access_code dans profiles4
-          const isLinked =
-            !!barber.user_id &&
-            linkedProfileIds.has(String(barber.user_id));
+          // ✅ Lié uniquement si barber_user_id existe ET correspond à un profil avec access_code
+          const linkedId = barber.barber_user_id ?? null;
+          const isLinked = !!linkedId && linkedProfileIds.has(String(linkedId));
 
           return (
             <div

@@ -148,8 +148,8 @@ function EditModal({ item, type, onSave, onClose }: {
   );
 }
 
-// ✅ Modal d'invitation : utilise la fonction RPC check_barber_code (SECURITY DEFINER)
-// pour contourner l'erreur "infinite recursion detected in policy for relation profiles4"
+// ✅ Modal d'invitation : utilise check_barber_code (SECURITY DEFINER)
+// et met à jour barber_user_id (pas user_id qui est le salon)
 function InviteBarberModal({ userId, barberName, barberId, onClose, onSuccess }: {
   userId: string; barberName?: string; barberId?: string; onClose: () => void; onSuccess?: () => void;
 }) {
@@ -176,11 +176,11 @@ function InviteBarberModal({ userId, barberName, barberId, onClose, onSuccess }:
         return;
       }
 
-      // 2. Lier le coiffeur existant dans barbers à cet utilisateur
+      // 2. Lier le coiffeur existant dans barbers via barber_user_id (ne touche PAS à user_id = salon)
       if (barberId) {
         const { data: updated, error: upErr } = await supabase
           .from('barbers')
-          .update({ user_id: barberUserId })
+          .update({ barber_user_id: barberUserId })
           .eq('id', barberId)
           .select('id');
 
@@ -192,12 +192,14 @@ function InviteBarberModal({ userId, barberName, barberId, onClose, onSuccess }:
         const { data: existing } = await supabase
           .from('barbers')
           .select('id')
-          .eq('user_id', barberUserId)
+          .eq('barber_user_id', barberUserId)
+          .eq('user_id', userId)
           .maybeSingle();
 
         if (!existing) {
           const { error: insErr } = await supabase.from('barbers').insert([{
-            user_id: barberUserId,
+            user_id: userId,                  // salon propriétaire
+            barber_user_id: barberUserId,     // compte du barber
             name: barberName || 'Barber',
             created_at: new Date().toISOString(),
           }]);
