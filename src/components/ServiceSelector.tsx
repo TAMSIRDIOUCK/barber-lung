@@ -17,29 +17,23 @@ interface ServiceSelectorProps {
   onConfirm: (serviceName: string, amount: number, options: any) => void;
 }
 
-// Composant Modal Portal pour empêcher le scroll
 function ModalPortal({ children, onClose }: { children: React.ReactNode; onClose: () => void }) {
   useEffect(() => {
     document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = 'unset';
-    };
+    return () => { document.body.style.overflow = 'unset'; };
   }, []);
 
   return (
-    <div 
+    <div
       className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4"
       onClick={onClose}
       style={{ position: 'fixed', top: 0, left: 0, right: 0, bottom: 0 }}
     >
-      <div onClick={(e) => e.stopPropagation()}>
-        {children}
-      </div>
+      <div onClick={(e) => e.stopPropagation()}>{children}</div>
     </div>
   );
 }
 
-// Modal d'ajout
 function AddModal({ onAdd, placeholder, onClose }: { onAdd: (name: string, price: number) => Promise<string | null>; placeholder: string; onClose: () => void }) {
   const [name, setName] = useState('');
   const [price, setPrice] = useState('');
@@ -49,21 +43,12 @@ function AddModal({ onAdd, placeholder, onClose }: { onAdd: (name: string, price
   const handleAdd = async () => {
     const n = name.trim();
     const p = parseInt(price, 10);
-    if (!n) {
-      setError('Nom requis');
-      return;
-    }
-    if (isNaN(p) || p < 0) {
-      setError('Prix invalide');
-      return;
-    }
+    if (!n) { setError('Nom requis'); return; }
+    if (isNaN(p) || p < 0) { setError('Prix invalide'); return; }
     setLoading(true);
     const err = await onAdd(n, p);
     setLoading(false);
-    if (err) {
-      setError(err);
-      return;
-    }
+    if (err) { setError(err); return; }
     onClose();
   };
 
@@ -72,60 +57,30 @@ function AddModal({ onAdd, placeholder, onClose }: { onAdd: (name: string, price
       <div className="bg-zinc-900 rounded-2xl max-w-md w-full p-6 border border-zinc-700">
         <div className="flex justify-between items-center mb-6">
           <h3 className="text-xl font-bold text-white">Ajouter {placeholder}</h3>
-          <button onClick={onClose} className="text-gray-400 hover:text-white">
-            <X className="w-5 h-5" />
-          </button>
+          <button onClick={onClose} className="text-gray-400 hover:text-white"><X className="w-5 h-5" /></button>
         </div>
-
         <div className="space-y-4">
           <div>
-            <label className="block text-sm font-medium text-gray-300 mb-2">
-              Nom <span className="text-red-400">*</span>
-            </label>
-            <input
-              type="text"
-              placeholder={`Nom du ${placeholder}`}
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              className="w-full p-3 rounded-xl bg-zinc-800 text-white border border-zinc-700 focus:outline-none focus:border-white transition-colors"
-              autoFocus
-            />
+            <label className="block text-sm font-medium text-gray-300 mb-2">Nom <span className="text-red-400">*</span></label>
+            <input type="text" placeholder={`Nom du ${placeholder}`} value={name} onChange={(e) => setName(e.target.value)}
+              className="w-full p-3 rounded-xl bg-zinc-800 text-white border border-zinc-700 focus:outline-none focus:border-white transition-colors" autoFocus />
           </div>
-
           <div>
-            <label className="block text-sm font-medium text-gray-300 mb-2">
-              Prix <span className="text-red-400">*</span>
-            </label>
-            <input
-              type="number"
-              placeholder="Prix en CFA"
-              value={price}
-              onChange={(e) => setPrice(e.target.value)}
-              className="w-full p-3 rounded-xl bg-zinc-800 text-white border border-zinc-700 focus:outline-none focus:border-white transition-colors"
-            />
+            <label className="block text-sm font-medium text-gray-300 mb-2">Prix <span className="text-red-400">*</span></label>
+            <input type="number" placeholder="Prix en CFA" value={price} onChange={(e) => setPrice(e.target.value)}
+              className="w-full p-3 rounded-xl bg-zinc-800 text-white border border-zinc-700 focus:outline-none focus:border-white transition-colors" />
           </div>
-
           {error && (
             <div className="flex items-center gap-2 text-red-400 text-sm bg-red-950/30 p-3 rounded-xl">
-              <AlertCircle className="w-4 h-4 flex-shrink-0" />
-              <span>{error}</span>
+              <AlertCircle className="w-4 h-4 flex-shrink-0" /><span>{error}</span>
             </div>
           )}
-
           <div className="flex gap-3 pt-4">
-            <button
-              onClick={handleAdd}
-              disabled={loading}
-              className="flex-1 bg-white text-black py-3 rounded-xl font-semibold hover:bg-gray-200 transition disabled:opacity-50 disabled:cursor-not-allowed"
-            >
+            <button onClick={handleAdd} disabled={loading}
+              className="flex-1 bg-white text-black py-3 rounded-xl font-semibold hover:bg-gray-200 transition disabled:opacity-50 disabled:cursor-not-allowed">
               {loading ? 'Ajout en cours...' : 'Ajouter'}
             </button>
-            <button
-              onClick={onClose}
-              className="flex-1 bg-zinc-800 text-white py-3 rounded-xl font-semibold hover:bg-zinc-700 transition"
-            >
-              Annuler
-            </button>
+            <button onClick={onClose} className="flex-1 bg-zinc-800 text-white py-3 rounded-xl font-semibold hover:bg-zinc-700 transition">Annuler</button>
           </div>
         </div>
       </div>
@@ -136,9 +91,7 @@ function AddModal({ onAdd, placeholder, onClose }: { onAdd: (name: string, price
 function ConfirmationDialog({ message, onConfirm, onCancel }: { message: string; onConfirm: () => void; onCancel: () => void }) {
   useEffect(() => {
     document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = 'unset';
-    };
+    return () => { document.body.style.overflow = 'unset'; };
   }, []);
 
   return (
@@ -146,23 +99,17 @@ function ConfirmationDialog({ message, onConfirm, onCancel }: { message: string;
       <div className="bg-zinc-900 rounded-2xl p-6 max-w-sm w-full border border-zinc-700">
         <p className="text-white text-center mb-6">{message}</p>
         <div className="flex gap-3">
-          <button onClick={onConfirm} className="flex-1 bg-red-600 text-white py-2 rounded-lg hover:bg-red-700 transition">
-            Supprimer
-          </button>
-          <button onClick={onCancel} className="flex-1 bg-zinc-700 text-white py-2 rounded-lg hover:bg-zinc-600 transition">
-            Annuler
-          </button>
+          <button onClick={onConfirm} className="flex-1 bg-red-600 text-white py-2 rounded-lg hover:bg-red-700 transition">Supprimer</button>
+          <button onClick={onCancel} className="flex-1 bg-zinc-700 text-white py-2 rounded-lg hover:bg-zinc-600 transition">Annuler</button>
         </div>
       </div>
     </div>
   );
 }
 
-function EditModal({ item, type, onSave, onClose }: { 
-  item: any; 
-  type: 'service' | 'product' | 'soin' | 'teinture';
-  onSave: (id: number, name: string, price: number) => Promise<void>;
-  onClose: () => void;
+function EditModal({ item, type, onSave, onClose }: {
+  item: any; type: 'service' | 'product' | 'soin' | 'teinture';
+  onSave: (id: number, name: string, price: number) => Promise<void>; onClose: () => void;
 }) {
   const [name, setName] = useState(item.name);
   const [price, setPrice] = useState(item.price?.toString() || item.basePrice?.toString() || '');
@@ -170,9 +117,7 @@ function EditModal({ item, type, onSave, onClose }: {
 
   useEffect(() => {
     document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = 'unset';
-    };
+    return () => { document.body.style.overflow = 'unset'; };
   }, []);
 
   const handleSave = async () => {
@@ -190,31 +135,22 @@ function EditModal({ item, type, onSave, onClose }: {
       <div className="bg-zinc-900 rounded-2xl p-6 max-w-md w-full border border-zinc-700">
         <h3 className="text-white text-xl font-bold mb-4">Modifier</h3>
         <input type="text" value={name} onChange={(e) => setName(e.target.value)}
-          className="w-full bg-zinc-800 text-white rounded-lg px-4 py-2 mb-3 border border-zinc-600 focus:outline-none focus:border-white"
-          placeholder="Nom" />
+          className="w-full bg-zinc-800 text-white rounded-lg px-4 py-2 mb-3 border border-zinc-600 focus:outline-none focus:border-white" placeholder="Nom" />
         <input type="number" value={price} onChange={(e) => setPrice(e.target.value)}
-          className="w-full bg-zinc-800 text-white rounded-lg px-4 py-2 mb-4 border border-zinc-600 focus:outline-none focus:border-white"
-          placeholder="Prix" />
+          className="w-full bg-zinc-800 text-white rounded-lg px-4 py-2 mb-4 border border-zinc-600 focus:outline-none focus:border-white" placeholder="Prix" />
         <div className="flex gap-3">
           <button onClick={handleSave} disabled={loading}
-            className="flex-1 bg-white text-black py-2 rounded-lg hover:bg-zinc-200 transition disabled:opacity-50">
-            Sauvegarder
-          </button>
-          <button onClick={onClose}
-            className="flex-1 bg-zinc-700 text-white py-2 rounded-lg hover:bg-zinc-600 transition">
-            Annuler
-          </button>
+            className="flex-1 bg-white text-black py-2 rounded-lg hover:bg-zinc-200 transition disabled:opacity-50">Sauvegarder</button>
+          <button onClick={onClose} className="flex-1 bg-zinc-700 text-white py-2 rounded-lg hover:bg-zinc-600 transition">Annuler</button>
         </div>
       </div>
     </div>
   );
 }
 
-// ✅ Modal d'invitation de barber
-function InviteBarberModal({ userId, onClose, onSuccess }: { 
-  userId: string; 
-  onClose: () => void;
-  onSuccess?: () => void;
+// ✅ Modal d'invitation de barber — utilise directement la table barber_invitations
+function InviteBarberModal({ userId, onClose, onSuccess }: {
+  userId: string; onClose: () => void; onSuccess?: () => void;
 }) {
   const [code, setCode] = useState('');
   const [error, setError] = useState('');
@@ -222,25 +158,28 @@ function InviteBarberModal({ userId, onClose, onSuccess }: {
 
   const handleInvite = async () => {
     const trimmed = code.trim().toUpperCase();
-    if (!trimmed) {
-      setError('Code requis');
-      return;
-    }
+    if (!trimmed) { setError('Code requis'); return; }
     setLoading(true);
     setError('');
 
     try {
+      // 1. Chercher l'invitation dans barber_invitations
       const { data: invitation, error: invError } = await supabase
         .from('barber_invitations')
         .select('*')
         .eq('invite_code', trimmed)
-        .eq('status', 'pending')
         .maybeSingle();
 
       if (invError) throw invError;
 
       if (!invitation) {
-        setError("Code d'invitation invalide ou déjà utilisé");
+        setError("Code d'invitation invalide");
+        setLoading(false);
+        return;
+      }
+
+      if (invitation.status === 'accepted' || invitation.status === 'used') {
+        setError("Ce code a déjà été utilisé");
         setLoading(false);
         return;
       }
@@ -251,42 +190,36 @@ function InviteBarberModal({ userId, onClose, onSuccess }: {
         return;
       }
 
-      if (invitation.salon_user_id !== userId) {
-        setError("Ce code n'appartient pas à votre salon");
-        setLoading(false);
-        return;
-      }
-
+      // 2. Marquer l'invitation comme acceptée
       const { error: updateError } = await supabase
         .from('barber_invitations')
-        .update({ 
-          status: 'accepted', 
-          accepted_at: new Date().toISOString() 
+        .update({
+          status: 'accepted',
+          accepted_at: new Date().toISOString(),
+          salon_user_id: userId,
         })
         .eq('id', invitation.id);
 
       if (updateError) throw updateError;
 
-      const { data: existingBarber } = await supabase
-        .from('barbers')
-        .select('id')
-        .eq('user_id', invitation.barber_user_id)
-        .eq('salon_user_id', userId)
-        .maybeSingle();
-
-      if (!existingBarber) {
-        const { error: insertError } = await supabase
+      // 3. Créer le barber dans la table barbers s'il n'existe pas déjà
+      const barberUserId = invitation.barber_user_id || invitation.user_id || null;
+      if (barberUserId) {
+        const { data: existing } = await supabase
           .from('barbers')
-          .insert([{
-            user_id: invitation.barber_user_id,
+          .select('id')
+          .eq('user_id', barberUserId)
+          .eq('salon_user_id', userId)
+          .maybeSingle();
+
+        if (!existing) {
+          await supabase.from('barbers').insert([{
+            user_id: barberUserId,
             salon_user_id: userId,
-            name: invitation.barber_name || 'Barber',
+            name: invitation.barber_name || invitation.name || 'Barber',
             status: 'active',
             created_at: new Date().toISOString(),
           }]);
-
-        if (insertError) {
-          console.warn('[InviteBarber] Erreur insertion barber:', insertError);
         }
       }
 
@@ -310,55 +243,30 @@ function InviteBarberModal({ userId, onClose, onSuccess }: {
             </div>
             <h3 className="text-xl font-bold text-white">Inviter un barber</h3>
           </div>
-          <button onClick={onClose} className="text-gray-400 hover:text-white">
-            <X className="w-5 h-5" />
-          </button>
+          <button onClick={onClose} className="text-gray-400 hover:text-white"><X className="w-5 h-5" /></button>
         </div>
-
         <p className="text-zinc-400 text-sm mb-4">
           Saisissez le code d'invitation que le barber vous a transmis. L'invitation sera établie automatiquement.
         </p>
-
         <div className="space-y-4">
           <div>
-            <label className="block text-sm font-medium text-gray-300 mb-2">
-              Code d'invitation <span className="text-red-400">*</span>
-            </label>
-            <input
-              type="text"
-              placeholder="Ex: ABC123"
-              value={code}
-              onChange={(e) => {
-                setCode(e.target.value.toUpperCase());
-                setError('');
-              }}
+            <label className="block text-sm font-medium text-gray-300 mb-2">Code d'invitation <span className="text-red-400">*</span></label>
+            <input type="text" placeholder="Ex: ABC123" value={code}
+              onChange={(e) => { setCode(e.target.value.toUpperCase()); setError(''); }}
               className="w-full p-3 rounded-xl bg-zinc-800 text-white border border-zinc-700 focus:outline-none focus:border-white transition-colors font-mono text-center text-lg tracking-widest"
-              autoFocus
-              maxLength={10}
-            />
+              autoFocus maxLength={10} />
           </div>
-
           {error && (
             <div className="flex items-center gap-2 text-red-400 text-sm bg-red-950/30 p-3 rounded-xl">
-              <AlertCircle className="w-4 h-4 flex-shrink-0" />
-              <span>{error}</span>
+              <AlertCircle className="w-4 h-4 flex-shrink-0" /><span>{error}</span>
             </div>
           )}
-
           <div className="flex gap-3 pt-2">
-            <button
-              onClick={handleInvite}
-              disabled={loading || !code.trim()}
-              className="flex-1 bg-white text-black py-3 rounded-xl font-semibold hover:bg-gray-200 transition disabled:opacity-50 disabled:cursor-not-allowed"
-            >
+            <button onClick={handleInvite} disabled={loading || !code.trim()}
+              className="flex-1 bg-white text-black py-3 rounded-xl font-semibold hover:bg-gray-200 transition disabled:opacity-50 disabled:cursor-not-allowed">
               {loading ? 'Vérification...' : "Valider l'invitation"}
             </button>
-            <button
-              onClick={onClose}
-              className="flex-1 bg-zinc-800 text-white py-3 rounded-xl font-semibold hover:bg-zinc-700 transition"
-            >
-              Annuler
-            </button>
+            <button onClick={onClose} className="flex-1 bg-zinc-800 text-white py-3 rounded-xl font-semibold hover:bg-zinc-700 transition">Annuler</button>
           </div>
         </div>
       </div>
@@ -393,9 +301,7 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
 
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
-      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
-        setActiveMenuId(null);
-      }
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) setActiveMenuId(null);
     };
     document.addEventListener('click', handleClickOutside);
     return () => document.removeEventListener('click', handleClickOutside);
@@ -436,14 +342,8 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
     if (!selectedService) return 0;
     let total = selectedService.basePrice;
     selectedTeintures.forEach((teinture) => { total += teinture.price; });
-    selectedProducts.forEach((name) => { 
-      const p = productOptions.find((p) => p.name === name); 
-      if (p) total += p.price; 
-    });
-    selectedSoins.forEach((name) => { 
-      const s = soinOptions.find((s) => s.name === name); 
-      if (s) total += s.price; 
-    });
+    selectedProducts.forEach((name) => { const p = productOptions.find((p) => p.name === name); if (p) total += p.price; });
+    selectedSoins.forEach((name) => { const s = soinOptions.find((s) => s.name === name); if (s) total += s.price; });
     return total;
   }, [selectedService, selectedTeintures, selectedProducts, selectedSoins, productOptions, soinOptions]);
 
@@ -454,9 +354,7 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
   };
 
   const toggleTeinture = (id: number) => {
-    setSelectedTeintureIds((prev) => 
-      prev.includes(id) ? prev.filter((tId) => tId !== id) : [...prev, id]
-    );
+    setSelectedTeintureIds((prev) => prev.includes(id) ? prev.filter((tId) => tId !== id) : [...prev, id]);
   };
 
   const resetAll = () => {
@@ -480,8 +378,7 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
         await supabase.from('catalogue_services').delete().eq('id', id);
         setServices((prev) => ({ ...prev, [cat]: prev[cat].filter((s) => s.id !== id) }));
         if (selectedService?.id === id) resetAll();
-        setConfirmDialog(null);
-        setActiveMenuId(null);
+        setConfirmDialog(null); setActiveMenuId(null);
       }
     });
   };
@@ -489,10 +386,7 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
   const updateService = async (cat: string, id: number, name: string, price: number) => {
     const { error } = await supabase.from('catalogue_services').update({ name, base_price: price }).eq('id', id);
     if (!error) {
-      setServices((prev) => ({
-        ...prev,
-        [cat]: prev[cat].map((s) => s.id === id ? { ...s, name, basePrice: price } : s)
-      }));
+      setServices((prev) => ({ ...prev, [cat]: prev[cat].map((s) => s.id === id ? { ...s, name, basePrice: price } : s) }));
       if (selectedService?.id === id) setSelectedService({ ...selectedService, name, basePrice: price });
     }
   };
@@ -512,8 +406,7 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
         await supabase.from('catalogue_produits').delete().eq('id', id);
         setProductOptions((prev) => prev.filter((p) => p.id !== id));
         setSelectedProducts((prev) => prev.filter((n) => n !== name));
-        setConfirmDialog(null);
-        setActiveMenuId(null);
+        setConfirmDialog(null); setActiveMenuId(null);
       }
     });
   };
@@ -538,8 +431,7 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
         await supabase.from('catalogue_soins').delete().eq('id', id);
         setSoinOptions((prev) => prev.filter((s) => s.id !== id));
         setSelectedSoins((prev) => prev.filter((n) => n !== name));
-        setConfirmDialog(null);
-        setActiveMenuId(null);
+        setConfirmDialog(null); setActiveMenuId(null);
       }
     });
   };
@@ -564,8 +456,7 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
         await supabase.from('catalogue_teintures_supp').delete().eq('id', id);
         setTeintureSuppOptions((prev) => prev.filter((t) => t.id !== id));
         setSelectedTeintureIds((prev) => prev.filter((tId) => tId !== id));
-        setConfirmDialog(null);
-        setActiveMenuId(null);
+        setConfirmDialog(null); setActiveMenuId(null);
       }
     });
   };
@@ -590,7 +481,7 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
         user_id: userId,
       }]);
       if (insertError) throw insertError;
-      
+
       const newTicket = {
         receiptNumber: 'T' + Date.now().toString().slice(-6),
         salonName,
@@ -650,46 +541,25 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
 
   const ServiceItem = ({ service, category }: { service: Service; category: string }) => {
     const isMenuOpen = activeMenuId === `service-${service.id}`;
-
     return (
       <div className="relative bg-zinc-900 border border-zinc-700 rounded-2xl p-4 sm:p-6 hover:border-white transition">
-        <div 
-          onClick={() => setSelectedService(service)}
-          className="w-full text-left cursor-pointer pr-8"
-        >
+        <div onClick={() => setSelectedService(service)} className="w-full text-left cursor-pointer pr-8">
           <h3 className="text-white text-lg sm:text-2xl font-bold">{service.name}</h3>
           <p className="text-zinc-400 text-sm">{service.basePrice.toLocaleString('fr-FR')} CFA</p>
         </div>
-        
         <div className="absolute top-3 right-3" ref={isMenuOpen ? menuRef : null}>
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              setActiveMenuId(isMenuOpen ? null : `service-${service.id}`);
-            }}
-            className="p-1.5 rounded-full hover:bg-zinc-800 transition-colors"
-          >
+          <button onClick={(e) => { e.stopPropagation(); setActiveMenuId(isMenuOpen ? null : `service-${service.id}`); }}
+            className="p-1.5 rounded-full hover:bg-zinc-800 transition-colors">
             <MoreHorizontal className="w-5 h-5 text-zinc-400" />
           </button>
-          
           {isMenuOpen && (
             <div className="absolute top-full right-0 mt-1 bg-zinc-800 rounded-lg shadow-lg border border-zinc-700 p-1 z-10 min-w-[120px]">
-              <button
-                onClick={() => {
-                  setEditModal({ item: service, type: 'service', category });
-                  setActiveMenuId(null);
-                }}
-                className="w-full text-left px-3 py-2 text-sm text-white hover:bg-zinc-700 rounded-md transition flex items-center gap-2"
-              >
+              <button onClick={() => { setEditModal({ item: service, type: 'service', category }); setActiveMenuId(null); }}
+                className="w-full text-left px-3 py-2 text-sm text-white hover:bg-zinc-700 rounded-md transition flex items-center gap-2">
                 <Edit2 className="w-3 h-3" /> Modifier
               </button>
-              <button
-                onClick={() => {
-                  removeService(category, service.id!, service.name);
-                  setActiveMenuId(null);
-                }}
-                className="w-full text-left px-3 py-2 text-sm text-red-400 hover:bg-zinc-700 rounded-md transition flex items-center gap-2"
-              >
+              <button onClick={() => { removeService(category, service.id!, service.name); setActiveMenuId(null); }}
+                className="w-full text-left px-3 py-2 text-sm text-red-400 hover:bg-zinc-700 rounded-md transition flex items-center gap-2">
                 <Trash2 className="w-3 h-3" /> Supprimer
               </button>
             </div>
@@ -702,7 +572,6 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
   return (
     <div className="space-y-4 sm:space-y-6 px-4 sm:px-0">
 
-      {/* ── Catégories ── */}
       {!selectedCategory && (
         <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-4 gap-3 sm:gap-6">
           {Object.keys(services).map((cat) => (
@@ -721,7 +590,6 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
         </div>
       )}
 
-      {/* ── Services ── */}
       {selectedCategory && selectedService?.name === '' && selectedCategory !== 'produitSeul' && (
         <div>
           <button onClick={resetAll} className="text-zinc-400 mb-4 text-sm hover:text-white transition">← Retour</button>
@@ -731,16 +599,13 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
               <ServiceItem key={service.id} service={service} category={selectedCategory} />
             ))}
           </div>
-          <button 
-            onClick={() => setAddModal({ type: 'service', onAdd: (name, price) => addService(selectedCategory, name, price), placeholder: 'service' })}
-            className="flex items-center gap-2 text-zinc-400 hover:text-white text-sm mt-3 transition"
-          >
+          <button onClick={() => setAddModal({ type: 'service', onAdd: (name, price) => addService(selectedCategory, name, price), placeholder: 'service' })}
+            className="flex items-center gap-2 text-zinc-400 hover:text-white text-sm mt-3 transition">
             <Plus className="w-4 h-4" /> Ajouter un service
           </button>
         </div>
       )}
 
-      {/* ── Options ── */}
       {selectedService?.name && (
         <div className="space-y-4 sm:space-y-6">
           <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
@@ -748,26 +613,21 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
             <button onClick={resetAll} className="text-zinc-400 text-sm hover:text-white transition">← Retour aux catégories</button>
           </div>
 
-          {/* Coiffeurs — avec bouton + pour inviter */}
           <div>
             <div className="flex justify-between items-center mb-3 sm:mb-4">
               <h4 className="text-white text-base sm:text-xl font-bold">
                 Choisissez un coiffeur : <span className="text-zinc-500 text-sm font-normal">(optionnel)</span>
               </h4>
-              <button
-                onClick={() => setInviteBarberModal(true)}
+              <button onClick={() => setInviteBarberModal(true)}
                 className="flex items-center gap-1.5 text-zinc-400 hover:text-white text-sm transition bg-zinc-800 hover:bg-zinc-700 px-3 py-1.5 rounded-lg"
-                title="Inviter un barber par code"
-              >
+                title="Inviter un barber par code">
                 <Plus className="w-4 h-4" /> Inviter
               </button>
             </div>
             <BarberManager
               userId={userId}
               onSelect={(barber) => {
-                setSelectedBarber((prev) =>
-                  prev === (barber?.name ?? null) ? null : (barber?.name ?? null)
-                );
+                setSelectedBarber((prev) => prev === (barber?.name ?? null) ? null : (barber?.name ?? null));
               }}
               selectedBarberName={selectedBarber}
             />
@@ -777,10 +637,8 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
           <div className="bg-zinc-900 border border-zinc-700 p-4 sm:p-6 rounded-xl">
             <div className="flex justify-between items-center mb-3">
               <h4 className="text-white font-bold">Produits</h4>
-              <button 
-                onClick={() => setAddModal({ type: 'product', onAdd: addProduct, placeholder: 'produit' })}
-                className="flex items-center gap-1 text-zinc-400 hover:text-white text-xs transition"
-              >
+              <button onClick={() => setAddModal({ type: 'product', onAdd: addProduct, placeholder: 'produit' })}
+                className="flex items-center gap-1 text-zinc-400 hover:text-white text-xs transition">
                 <Plus className="w-3 h-3" /> Ajouter
               </button>
             </div>
@@ -788,67 +646,31 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
               {productOptions.map((p) => {
                 const isSelected = selectedProducts.includes(p.name);
                 const isMenuOpen = activeMenuId === `product-${p.id}`;
-                
                 return (
-                  <div 
-                    key={p.id} 
-                    className={`relative bg-zinc-800 rounded-lg p-3 transition-all cursor-pointer ${
-                      isSelected ? 'ring-2 ring-green-500 bg-green-950/20' : 'hover:bg-zinc-750'
-                    }`}
-                    onClick={() => toggleItem(p.name, selectedProducts, setSelectedProducts)}
-                  >
-                    <div 
-                      className="absolute top-2 right-2"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setActiveMenuId(isMenuOpen ? null : `product-${p.id}`);
-                        }}
-                        className="p-1 rounded-full hover:bg-zinc-700 transition-colors"
-                      >
+                  <div key={p.id} className={`relative bg-zinc-800 rounded-lg p-3 transition-all cursor-pointer ${isSelected ? 'ring-2 ring-green-500 bg-green-950/20' : 'hover:bg-zinc-750'}`}
+                    onClick={() => toggleItem(p.name, selectedProducts, setSelectedProducts)}>
+                    <div className="absolute top-2 right-2" onClick={(e) => e.stopPropagation()}>
+                      <button onClick={(e) => { e.stopPropagation(); setActiveMenuId(isMenuOpen ? null : `product-${p.id}`); }}
+                        className="p-1 rounded-full hover:bg-zinc-700 transition-colors">
                         <MoreHorizontal className="w-4 h-4 text-zinc-400" />
                       </button>
-                      
                       {isMenuOpen && (
-                        <div 
-                          className="absolute top-full right-0 mt-1 bg-zinc-800 rounded-lg shadow-lg border border-zinc-700 p-1 z-10 min-w-[120px]"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <button
-                            onClick={() => {
-                              setEditModal({ item: p, type: 'product' });
-                              setActiveMenuId(null);
-                            }}
-                            className="w-full text-left px-3 py-2 text-sm text-white hover:bg-zinc-700 rounded-md transition flex items-center gap-2"
-                          >
+                        <div className="absolute top-full right-0 mt-1 bg-zinc-800 rounded-lg shadow-lg border border-zinc-700 p-1 z-10 min-w-[120px]" onClick={(e) => e.stopPropagation()}>
+                          <button onClick={() => { setEditModal({ item: p, type: 'product' }); setActiveMenuId(null); }}
+                            className="w-full text-left px-3 py-2 text-sm text-white hover:bg-zinc-700 rounded-md transition flex items-center gap-2">
                             <Edit2 className="w-3 h-3" /> Modifier
                           </button>
-                          <button
-                            onClick={() => {
-                              removeProduct(p.id!, p.name);
-                              setActiveMenuId(null);
-                            }}
-                            className="w-full text-left px-3 py-2 text-sm text-red-400 hover:bg-zinc-700 rounded-md transition flex items-center gap-2"
-                          >
+                          <button onClick={() => { removeProduct(p.id!, p.name); setActiveMenuId(null); }}
+                            className="w-full text-left px-3 py-2 text-sm text-red-400 hover:bg-zinc-700 rounded-md transition flex items-center gap-2">
                             <Trash2 className="w-3 h-3" /> Supprimer
                           </button>
                         </div>
                       )}
                     </div>
-                    
-                    <div className="pr-6 mb-2">
-                      <span className="text-white text-sm font-medium block break-all">{p.name}</span>
-                    </div>
-                    
+                    <div className="pr-6 mb-2"><span className="text-white text-sm font-medium block break-all">{p.name}</span></div>
                     <div className="flex justify-between items-center">
                       <span className="text-zinc-400 text-sm">{formatCFA(p.price)}</span>
-                      <div className={`w-5 h-5 rounded border-2 flex items-center justify-center transition-all ${
-                        isSelected 
-                          ? 'bg-black border-black' 
-                          : 'bg-zinc-700 border-zinc-500'
-                      }`}>
+                      <div className={`w-5 h-5 rounded border-2 flex items-center justify-center transition-all ${isSelected ? 'bg-black border-black' : 'bg-zinc-700 border-zinc-500'}`}>
                         {isSelected && <Check className="w-3 h-3 text-white" />}
                       </div>
                     </div>
@@ -862,10 +684,8 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
           <div className="bg-zinc-900 border border-zinc-700 p-4 sm:p-6 rounded-xl">
             <div className="flex justify-between items-center mb-3">
               <h4 className="text-white font-bold">Soins</h4>
-              <button 
-                onClick={() => setAddModal({ type: 'soin', onAdd: addSoin, placeholder: 'soin' })}
-                className="flex items-center gap-1 text-zinc-400 hover:text-white text-xs transition"
-              >
+              <button onClick={() => setAddModal({ type: 'soin', onAdd: addSoin, placeholder: 'soin' })}
+                className="flex items-center gap-1 text-zinc-400 hover:text-white text-xs transition">
                 <Plus className="w-3 h-3" /> Ajouter
               </button>
             </div>
@@ -873,67 +693,31 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
               {soinOptions.map((s) => {
                 const isSelected = selectedSoins.includes(s.name);
                 const isMenuOpen = activeMenuId === `soin-${s.id}`;
-                
                 return (
-                  <div 
-                    key={s.id} 
-                    className={`relative bg-zinc-800 rounded-lg p-3 transition-all cursor-pointer ${
-                      isSelected ? 'ring-2 ring-green-500 bg-green-950/20' : 'hover:bg-zinc-750'
-                    }`}
-                    onClick={() => toggleItem(s.name, selectedSoins, setSelectedSoins)}
-                  >
-                    <div 
-                      className="absolute top-2 right-2"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setActiveMenuId(isMenuOpen ? null : `soin-${s.id}`);
-                        }}
-                        className="p-1 rounded-full hover:bg-zinc-700 transition-colors"
-                      >
+                  <div key={s.id} className={`relative bg-zinc-800 rounded-lg p-3 transition-all cursor-pointer ${isSelected ? 'ring-2 ring-green-500 bg-green-950/20' : 'hover:bg-zinc-750'}`}
+                    onClick={() => toggleItem(s.name, selectedSoins, setSelectedSoins)}>
+                    <div className="absolute top-2 right-2" onClick={(e) => e.stopPropagation()}>
+                      <button onClick={(e) => { e.stopPropagation(); setActiveMenuId(isMenuOpen ? null : `soin-${s.id}`); }}
+                        className="p-1 rounded-full hover:bg-zinc-700 transition-colors">
                         <MoreHorizontal className="w-4 h-4 text-zinc-400" />
                       </button>
-                      
                       {isMenuOpen && (
-                        <div 
-                          className="absolute top-full right-0 mt-1 bg-zinc-800 rounded-lg shadow-lg border border-zinc-700 p-1 z-10 min-w-[120px]"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <button
-                            onClick={() => {
-                              setEditModal({ item: s, type: 'soin' });
-                              setActiveMenuId(null);
-                            }}
-                            className="w-full text-left px-3 py-2 text-sm text-white hover:bg-zinc-700 rounded-md transition flex items-center gap-2"
-                          >
+                        <div className="absolute top-full right-0 mt-1 bg-zinc-800 rounded-lg shadow-lg border border-zinc-700 p-1 z-10 min-w-[120px]" onClick={(e) => e.stopPropagation()}>
+                          <button onClick={() => { setEditModal({ item: s, type: 'soin' }); setActiveMenuId(null); }}
+                            className="w-full text-left px-3 py-2 text-sm text-white hover:bg-zinc-700 rounded-md transition flex items-center gap-2">
                             <Edit2 className="w-3 h-3" /> Modifier
                           </button>
-                          <button
-                            onClick={() => {
-                              removeSoin(s.id!, s.name);
-                              setActiveMenuId(null);
-                            }}
-                            className="w-full text-left px-3 py-2 text-sm text-red-400 hover:bg-zinc-700 rounded-md transition flex items-center gap-2"
-                          >
+                          <button onClick={() => { removeSoin(s.id!, s.name); setActiveMenuId(null); }}
+                            className="w-full text-left px-3 py-2 text-sm text-red-400 hover:bg-zinc-700 rounded-md transition flex items-center gap-2">
                             <Trash2 className="w-3 h-3" /> Supprimer
                           </button>
                         </div>
                       )}
                     </div>
-                    
-                    <div className="pr-6 mb-2">
-                      <span className="text-white text-sm font-medium block break-all">{s.name}</span>
-                    </div>
-                    
+                    <div className="pr-6 mb-2"><span className="text-white text-sm font-medium block break-all">{s.name}</span></div>
                     <div className="flex justify-between items-center">
                       <span className="text-zinc-400 text-sm">{formatCFA(s.price)}</span>
-                      <div className={`w-5 h-5 rounded border-2 flex items-center justify-center transition-all ${
-                        isSelected 
-                          ? 'bg-black border-black' 
-                          : 'bg-zinc-700 border-zinc-500'
-                      }`}>
+                      <div className={`w-5 h-5 rounded border-2 flex items-center justify-center transition-all ${isSelected ? 'bg-black border-black' : 'bg-zinc-700 border-zinc-500'}`}>
                         {isSelected && <Check className="w-3 h-3 text-white" />}
                       </div>
                     </div>
@@ -943,21 +727,17 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
             </div>
           </div>
 
-          {/* Teinture - SÉLECTION MULTIPLE */}
+          {/* Teinture */}
           {selectedCategory !== 'teinture' && selectedCategory !== 'produitSeul' && (
             <div className="bg-zinc-900 border border-zinc-700 p-4 sm:p-6 rounded-xl">
               <div className="flex justify-between items-center mb-3">
                 <h4 className="text-white font-bold">Teinture</h4>
-                <button 
-                  onClick={() => setAddModal({ type: 'teinture', onAdd: addTeintureSupp, placeholder: 'option teinture' })}
-                  className="flex items-center gap-1 text-zinc-400 hover:text-white text-xs transition"
-                >
+                <button onClick={() => setAddModal({ type: 'teinture', onAdd: addTeintureSupp, placeholder: 'option teinture' })}
+                  className="flex items-center gap-1 text-zinc-400 hover:text-white text-xs transition">
                   <Plus className="w-3 h-3" /> Ajouter
                 </button>
               </div>
-              {teintureSuppOptions.length === 0 && (
-                <p className="text-zinc-500 text-sm mb-3">Aucune option teinture</p>
-              )}
+              {teintureSuppOptions.length === 0 && <p className="text-zinc-500 text-sm mb-3">Aucune option teinture</p>}
               {selectedTeintureIds.length > 0 && (
                 <div className="mb-3 text-sm text-green-400">
                   {selectedTeintureIds.length} teinture{selectedTeintureIds.length > 1 ? 's' : ''} sélectionnée{selectedTeintureIds.length > 1 ? 's' : ''}
@@ -967,67 +747,31 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
                 {teintureSuppOptions.map((t) => {
                   const isSelected = t.id !== undefined && selectedTeintureIds.includes(t.id);
                   const isMenuOpen = activeMenuId === `teinture-${t.id}`;
-
                   return (
-                    <div 
-                      key={t.id} 
-                      className={`relative bg-zinc-800 rounded-lg p-3 transition-all cursor-pointer ${
-                        isSelected ? 'ring-2 ring-green-500 bg-green-950/20' : 'hover:bg-zinc-750'
-                      }`}
-                      onClick={() => t.id !== undefined && toggleTeinture(t.id)}
-                    >
-                      <div 
-                        className="absolute top-2 right-2"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <button
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setActiveMenuId(isMenuOpen ? null : `teinture-${t.id}`);
-                          }}
-                          className="p-1 rounded-full hover:bg-zinc-700 transition-colors"
-                        >
+                    <div key={t.id} className={`relative bg-zinc-800 rounded-lg p-3 transition-all cursor-pointer ${isSelected ? 'ring-2 ring-green-500 bg-green-950/20' : 'hover:bg-zinc-750'}`}
+                      onClick={() => t.id !== undefined && toggleTeinture(t.id)}>
+                      <div className="absolute top-2 right-2" onClick={(e) => e.stopPropagation()}>
+                        <button onClick={(e) => { e.stopPropagation(); setActiveMenuId(isMenuOpen ? null : `teinture-${t.id}`); }}
+                          className="p-1 rounded-full hover:bg-zinc-700 transition-colors">
                           <MoreHorizontal className="w-4 h-4 text-zinc-400" />
                         </button>
-                        
                         {isMenuOpen && (
-                          <div 
-                            className="absolute top-full right-0 mt-1 bg-zinc-800 rounded-lg shadow-lg border border-zinc-700 p-1 z-10 min-w-[120px]"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <button
-                              onClick={() => {
-                                setEditModal({ item: t, type: 'teinture' });
-                                setActiveMenuId(null);
-                              }}
-                              className="w-full text-left px-3 py-2 text-sm text-white hover:bg-zinc-700 rounded-md transition flex items-center gap-2"
-                            >
+                          <div className="absolute top-full right-0 mt-1 bg-zinc-800 rounded-lg shadow-lg border border-zinc-700 p-1 z-10 min-w-[120px]" onClick={(e) => e.stopPropagation()}>
+                            <button onClick={() => { setEditModal({ item: t, type: 'teinture' }); setActiveMenuId(null); }}
+                              className="w-full text-left px-3 py-2 text-sm text-white hover:bg-zinc-700 rounded-md transition flex items-center gap-2">
                               <Edit2 className="w-3 h-3" /> Modifier
                             </button>
-                            <button
-                              onClick={() => {
-                                if (t.id !== undefined) removeTeintureSupp(t.id, t.name);
-                                setActiveMenuId(null);
-                              }}
-                              className="w-full text-left px-3 py-2 text-sm text-red-400 hover:bg-zinc-700 rounded-md transition flex items-center gap-2"
-                            >
+                            <button onClick={() => { if (t.id !== undefined) removeTeintureSupp(t.id, t.name); setActiveMenuId(null); }}
+                              className="w-full text-left px-3 py-2 text-sm text-red-400 hover:bg-zinc-700 rounded-md transition flex items-center gap-2">
                               <Trash2 className="w-3 h-3" /> Supprimer
                             </button>
                           </div>
                         )}
                       </div>
-                      
-                      <div className="pr-6 mb-2">
-                        <span className="text-white text-sm font-medium block break-all">+ {t.name}</span>
-                      </div>
-                      
+                      <div className="pr-6 mb-2"><span className="text-white text-sm font-medium block break-all">+ {t.name}</span></div>
                       <div className="flex justify-between items-center">
                         <span className="text-zinc-400 text-sm">{formatCFA(t.price)}</span>
-                        <div className={`w-5 h-5 rounded border-2 flex items-center justify-center transition-all ${
-                          isSelected 
-                            ? 'bg-black border-black' 
-                            : 'bg-zinc-700 border-zinc-500'
-                        }`}>
+                        <div className={`w-5 h-5 rounded border-2 flex items-center justify-center transition-all ${isSelected ? 'bg-black border-black' : 'bg-zinc-700 border-zinc-500'}`}>
                           {isSelected && <Check className="w-3 h-3 text-white" />}
                         </div>
                       </div>
@@ -1038,7 +782,6 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
             </div>
           )}
 
-          {/* Total */}
           <div className="bg-zinc-900 border border-zinc-700 p-4 sm:p-6 rounded-xl text-right">
             <span className="text-white text-lg sm:text-xl font-bold">Total : {formatCFA(totalAmount)}</span>
           </div>
@@ -1050,7 +793,6 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
         </div>
       )}
 
-      {/* ── Ticket ── */}
       {ticketData && (
         <ModalPortal onClose={() => setTicketData(null)}>
           <div className="bg-white rounded-2xl p-6 sm:p-8 w-full max-w-md relative shadow-2xl max-h-[90vh] overflow-y-auto">
@@ -1069,8 +811,7 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
 
               <h3 className="font-bold text-black mb-2">Service principal :</h3>
               <div className="flex justify-between text-sm mb-2">
-                <span>{ticketData.serviceName}</span>
-                <span>{formatCFA(ticketData.basePrice)}</span>
+                <span>{ticketData.serviceName}</span><span>{formatCFA(ticketData.basePrice)}</span>
               </div>
 
               {ticketData.teintures && ticketData.teintures.length > 0 && (
@@ -1078,8 +819,7 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
                   <h3 className="font-bold text-black mt-3 mb-1">Teintures :</h3>
                   {ticketData.teintures.map((t: any, i: number) => (
                     <div key={t.name + i} className="flex justify-between text-sm mb-1">
-                      <span>+ {t.name}</span>
-                      <span>{formatCFA(t.price)}</span>
+                      <span>+ {t.name}</span><span>{formatCFA(t.price)}</span>
                     </div>
                   ))}
                 </>
@@ -1089,11 +829,7 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
                 <>
                   <h3 className="font-bold text-black mt-3 mb-1">Produits :</h3>
                   {ticketData.produits.map((p: any, i: number) => (
-                    p && (
-                      <div key={p.name + i} className="flex justify-between text-sm">
-                        <span>{p.name}</span><span>{formatCFA(p.price)}</span>
-                      </div>
-                    )
+                    p && (<div key={p.name + i} className="flex justify-between text-sm"><span>{p.name}</span><span>{formatCFA(p.price)}</span></div>)
                   ))}
                 </>
               )}
@@ -1102,11 +838,7 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
                 <>
                   <h3 className="font-bold text-black mt-3 mb-1">Soins :</h3>
                   {ticketData.soins.map((s: any, i: number) => (
-                    s && (
-                      <div key={s.name + i} className="flex justify-between text-sm">
-                        <span>{s.name}</span><span>{formatCFA(s.price)}</span>
-                      </div>
-                    )
+                    s && (<div key={s.name + i} className="flex justify-between text-sm"><span>{s.name}</span><span>{formatCFA(s.price)}</span></div>)
                   ))}
                 </>
               )}
@@ -1128,17 +860,11 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
       )}
 
       {confirmDialog && (
-        <ConfirmationDialog
-          message={confirmDialog.message}
-          onConfirm={confirmDialog.onConfirm}
-          onCancel={() => setConfirmDialog(null)}
-        />
+        <ConfirmationDialog message={confirmDialog.message} onConfirm={confirmDialog.onConfirm} onCancel={() => setConfirmDialog(null)} />
       )}
 
       {editModal && (
-        <EditModal
-          item={editModal.item}
-          type={editModal.type}
+        <EditModal item={editModal.item} type={editModal.type}
           onSave={async (id, name, price) => {
             if (editModal.type === 'service' && editModal.category) await updateService(editModal.category, id, name, price);
             else if (editModal.type === 'product') await updateProduct(id, name, price);
@@ -1146,23 +872,15 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
             else if (editModal.type === 'teinture') await updateTeintureSupp(id, name, price);
             setEditModal(null);
           }}
-          onClose={() => setEditModal(null)}
-        />
+          onClose={() => setEditModal(null)} />
       )}
 
       {addModal && (
-        <AddModal
-          onAdd={addModal.onAdd}
-          placeholder={addModal.placeholder}
-          onClose={() => setAddModal(null)}
-        />
+        <AddModal onAdd={addModal.onAdd} placeholder={addModal.placeholder} onClose={() => setAddModal(null)} />
       )}
 
       {inviteBarberModal && (
-        <InviteBarberModal
-          userId={userId}
-          onClose={() => setInviteBarberModal(false)}
-        />
+        <InviteBarberModal userId={userId} onClose={() => setInviteBarberModal(false)} />
       )}
     </div>
   );

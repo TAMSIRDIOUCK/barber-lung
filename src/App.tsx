@@ -63,7 +63,6 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
   const [bookingSlug, setBookingSlug] = useState<string | null>(null);
   const [ticketNumber, setTicketNumber] = useState<string | null>(null);
   const [showChangePassword, setShowChangePassword] = useState(false);
-
   const [sessionRestored, setSessionRestored] = useState(false);
 
   useEffect(() => {
@@ -72,9 +71,7 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
       try {
         const { data } = await supabase.auth.getSession();
         if (cancelled) return;
-        if (data?.session?.user) {
-          supabase.auth.getUser().catch(() => {});
-        }
+        if (data?.session?.user) { supabase.auth.getUser().catch(() => {}); }
       } catch (err) {
         console.warn('[APP] Restauration session ignorée:', err);
       } finally {
@@ -120,7 +117,6 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
     if (!authUser.subscription) {
       return { show: true, message: `Aucun abonnement actif. Souscrivez pour acceder a toutes les fonctionnalites.${priceInfo}` };
     }
-
     const status = (authUser.subscription.status || '').toLowerCase().trim();
     const expiryStr = authUser.subscription.expires_at;
 
@@ -129,13 +125,9 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
     if (expiryStr) {
       try {
         const expiry = new Date(expiryStr);
-        if (!isNaN(expiry.getTime())) {
-          hasValidDate = true;
-          days = Math.ceil((expiry.getTime() - Date.now()) / 86400000);
-        }
+        if (!isNaN(expiry.getTime())) { hasValidDate = true; days = Math.ceil((expiry.getTime() - Date.now()) / 86400000); }
       } catch { hasValidDate = false; }
     }
-
     const isActiveStatus = status === 'active' || status === 'actif';
     if (!isActiveStatus || !hasValidDate) {
       if (!isActiveStatus) return { show: true, message: `Votre abonnement est inactif. Souscrivez pour acceder a toutes les fonctionnalites.${priceInfo}` };
@@ -154,7 +146,6 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
       const isCancelled = params.get('payment_cancelled') === 'true';
       const isUnitechpayReturn = params.get('paiement') === 'retour';
       const subscriptionId = params.get('subscription_id');
-
       if (path === '/auth/callback' || isSuccess || subscriptionId || isUnitechpayReturn) {
         window.history.replaceState({}, document.title, '/');
         window.location.reload();
@@ -170,139 +161,67 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
     const checkActiveBanner = async () => {
       setCheckingBanner(true);
       try {
-        const { data, error } = await supabase
-          .from('public_banners')
-          .select('id')
-          .eq('is_active', true)
-          .gte('expiry_date', new Date().toISOString())
-          .limit(1);
-        if (error) {
-          setHasActiveBanner(false);
-        } else {
-          setHasActiveBanner(!!(data && data.length > 0));
-        }
-      } catch {
-        setHasActiveBanner(false);
-      } finally {
-        setCheckingBanner(false);
-      }
+        const { data, error } = await supabase.from('public_banners').select('id')
+          .eq('is_active', true).gte('expiry_date', new Date().toISOString()).limit(1);
+        if (error) { setHasActiveBanner(false); } else { setHasActiveBanner(!!(data && data.length > 0)); }
+      } catch { setHasActiveBanner(false); } finally { setCheckingBanner(false); }
     };
     checkActiveBanner();
   }, []);
 
   useEffect(() => {
     let cancelled = false;
-    setCheckingAdmin(true);
-    setIsAdmin(false);
-    setAccountType(null);
-    setAccountTypeError('');
-
-    if (!authUser?.id) {
-      setCheckingAdmin(false);
-      return () => { cancelled = true; };
-    }
+    setCheckingAdmin(true); setIsAdmin(false); setAccountType(null); setAccountTypeError('');
+    if (!authUser?.id) { setCheckingAdmin(false); return () => { cancelled = true; }; }
 
     const loadUserProfile = async () => {
       try {
         const { data: sessionData } = await supabase.auth.getSession();
         if (!sessionData?.session?.user) {
-          if (!cancelled) {
-            console.warn('[APP] Pas de session Supabase active pour charger le profil');
-            setIsAdmin(false);
-            setAccountType(null);
-            setCheckingAdmin(false);
-          }
+          if (!cancelled) { setIsAdmin(false); setAccountType(null); setCheckingAdmin(false); }
           return;
         }
-
         const authUid = sessionData.session.user.id;
-        if (authUid !== authUser.id) {
-          if (!cancelled) {
-            console.warn('[APP] Session différente de authUser, on ignore');
-            setCheckingAdmin(false);
-          }
-          return;
-        }
+        if (authUid !== authUser.id) { if (!cancelled) setCheckingAdmin(false); return; }
 
-        const { data, error } = await supabase
-          .from('profiles_v3')
-          .select('role, account_type, account_type_confirmed')
-          .eq('id', authUid)
-          .maybeSingle();
-
+        const { data, error } = await supabase.from('profiles_v3')
+          .select('role, account_type, account_type_confirmed').eq('id', authUid).maybeSingle();
         if (cancelled) return;
-
-        if (error) {
-          console.error('[APP] Erreur lecture profil:', error);
-        }
+        if (error) console.error('[APP] Erreur lecture profil:', error);
 
         const savedType = data?.account_type;
         const typeConfirmed = data?.account_type_confirmed === true;
-        const validType: AccountType | null =
-          typeConfirmed && (savedType === 'salon' || savedType === 'barber') ? savedType : null;
-
+        const validType: AccountType | null = typeConfirmed && (savedType === 'salon' || savedType === 'barber') ? savedType : null;
         const adminFlag = data?.role === 'admin';
-        setIsAdmin(adminFlag);
-        setAccountType(validType);
-
-        console.log('[APP] PROFIL SUPABASE :', {
-          userId: authUid,
-          accountType: validType ?? 'NON DÉFINI',
-          confirmed: typeConfirmed,
-          isAdmin: adminFlag,
-          isAdminUrl,
-        });
+        setIsAdmin(adminFlag); setAccountType(validType);
 
         if (isAdminUrl) {
-          if (validType === 'barber') {
-            setShowPublicHome(false);
-            setCurrentPage('home');
-          } else if (adminFlag || validType === 'salon') {
-            setShowPublicHome(false);
-            setBookingSlug(null);
-            setCurrentPage('admin');
-          } else {
-            setShowPublicHome(true);
-            setCurrentPage('home');
-          }
+          if (validType === 'barber') { setShowPublicHome(false); setCurrentPage('home'); }
+          else if (adminFlag || validType === 'salon') { setShowPublicHome(false); setBookingSlug(null); setCurrentPage('admin'); }
+          else { setShowPublicHome(true); setCurrentPage('home'); }
         }
       } catch (error: any) {
         if (cancelled) return;
-        if (
-          error?.name === 'AuthSessionMissingError' ||
-          error?.message?.includes('Auth session missing')
-        ) {
-          console.warn('[APP] Session absente lors du chargement du profil (normal si déconnecté)');
-        } else {
-          console.error('[APP] Erreur chargement profil:', error);
-        }
-        setIsAdmin(false);
-        setAccountType(null);
+        if (error?.name === 'AuthSessionMissingError' || error?.message?.includes('Auth session missing')) {
+          console.warn('[APP] Session absente lors du chargement du profil');
+        } else { console.error('[APP] Erreur chargement profil:', error); }
+        setIsAdmin(false); setAccountType(null);
         setAccountTypeError('Impossible de vérifier votre profil. Réessayez.');
-      } finally {
-        if (!cancelled) setCheckingAdmin(false);
-      }
+      } finally { if (!cancelled) setCheckingAdmin(false); }
     };
-
     loadUserProfile();
     return () => { cancelled = true; };
   }, [authUser?.id, isAdminUrl]);
 
   const handleAccountTypeChosen = async (type: AccountType) => {
     if (!authUser?.id || savingAccountType) return;
-    setSavingAccountType(true);
-    setAccountTypeError('');
+    setSavingAccountType(true); setAccountTypeError('');
     try {
-      const { data: updated, error } = await supabase
-        .from('profiles_v3')
-        .update({ account_type: type, account_type_confirmed: true })
-        .eq('id', authUser.id)
-        .select('id')
-        .maybeSingle();
+      const { data: updated, error } = await supabase.from('profiles_v3')
+        .update({ account_type: type, account_type_confirmed: true }).eq('id', authUser.id).select('id').maybeSingle();
       if (error) throw error;
       if (!updated) {
-        const { error: upsertError } = await supabase
-          .from('profiles_v3')
+        const { error: upsertError } = await supabase.from('profiles_v3')
           .upsert({ id: authUser.id, account_type: type, account_type_confirmed: true }, { onConflict: 'id' });
         if (upsertError) throw upsertError;
       }
@@ -311,38 +230,26 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
       console.error('[APP] Erreur enregistrement type :', error);
       setAccountTypeError(error?.message || "Impossible d'enregistrer votre choix.");
       setAccountType(null);
-    } finally {
-      setSavingAccountType(false);
-    }
+    } finally { setSavingAccountType(false); }
   };
 
   useEffect(() => {
     if (isAuthenticated && authUser) {
-      setShowPublicHome(false);
-      setShowRenewPage(false);
-      if (isAdminUrl) {
-        setCurrentPage('admin');
-      } else {
-        setCurrentPage('home');
-      }
+      setShowPublicHome(false); setShowRenewPage(false);
+      if (isAdminUrl) setCurrentPage('admin'); else setCurrentPage('home');
     }
   }, [isAuthenticated, authUser, isAdminUrl]);
 
-  // Un barber n'a ni page Revenus ni page Dépenses
   useEffect(() => {
     if (!isBarber) return;
-    if (currentPage === 'expenses' || currentPage === 'revenue') {
-      setCurrentPage('home');
-    }
+    if (currentPage === 'expenses' || currentPage === 'revenue') setCurrentPage('home');
   }, [isBarber, currentPage]);
 
   useEffect(() => {
     if (checkingAdmin || !authUser) return;
     const isPaidPage = currentPage === 'revenue' || currentPage === 'expenses' || currentPage === 'bookings';
     if (isPaidPage && !hasActiveSubscription) {
-      setRedirectToPage(currentPage);
-      setCurrentPage('home');
-      setShowRenewPage(true);
+      setRedirectToPage(currentPage); setCurrentPage('home'); setShowRenewPage(true);
     }
   }, [currentPage, hasActiveSubscription, checkingAdmin, authUser]);
 
@@ -350,57 +257,34 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
   const handleExpenseAdded = () => setRefreshTrigger(prev => prev + 1);
 
   const navigateToBooking = useCallback((slug: string) => {
-    setBookingSlug(slug);
-    setShowPublicHome(false);
-    setCurrentPage('booking');
-    setShowRenewPage(false);
+    setBookingSlug(slug); setShowPublicHome(false); setCurrentPage('booking'); setShowRenewPage(false);
   }, []);
 
-  const navigateToPage = useCallback(
-    (page: 'publicHome' | 'home' | 'revenue' | 'expenses' | 'bookings' | 'admin') => {
-      if (page === 'publicHome') {
-        setShowPublicHome(true);
-        setBookingSlug(null);
-        setCurrentPage('home');
-        setShowRenewPage(false);
-        if (isAdminUrl) window.history.pushState({}, '', '/');
-        return;
-      }
-      if (page === 'admin') {
-        if (!isAdmin || isBarber) return;
-        setShowPublicHome(false);
-        setBookingSlug(null);
-        setCurrentPage('admin');
-        setShowRenewPage(false);
-        window.history.pushState({}, '', '/admin');
-        return;
-      }
-      if (page === 'home') {
-        if (!isAuthenticated || !authUser) { onNavigateToAuth('login'); return; }
-        setShowPublicHome(false);
-        setBookingSlug(null);
-        setCurrentPage('home');
-        setShowRenewPage(false);
-        if (isAdminUrl) window.history.pushState({}, '', '/');
-        return;
-      }
+  const navigateToPage = useCallback((page: 'publicHome' | 'home' | 'revenue' | 'expenses' | 'bookings' | 'admin') => {
+    if (page === 'publicHome') {
+      setShowPublicHome(true); setBookingSlug(null); setCurrentPage('home'); setShowRenewPage(false);
+      if (isAdminUrl) window.history.pushState({}, '', '/');
+      return;
+    }
+    if (page === 'admin') {
+      if (!isAdmin || isBarber) return;
+      setShowPublicHome(false); setBookingSlug(null); setCurrentPage('admin'); setShowRenewPage(false);
+      window.history.pushState({}, '', '/admin'); return;
+    }
+    if (page === 'home') {
       if (!isAuthenticated || !authUser) { onNavigateToAuth('login'); return; }
+      setShowPublicHome(false); setBookingSlug(null); setCurrentPage('home'); setShowRenewPage(false);
+      if (isAdminUrl) window.history.pushState({}, '', '/'); return;
+    }
+    if (!isAuthenticated || !authUser) { onNavigateToAuth('login'); return; }
+    if (isBarber && (page === 'expenses' || page === 'revenue')) return;
 
-      if (isBarber && (page === 'expenses' || page === 'revenue')) return;
-
-      const isPaidPage = page === 'revenue' || page === 'expenses' || page === 'bookings';
-      if (isPaidPage && !hasActiveSubscription) {
-        setRedirectToPage(page);
-        setShowRenewPage(true);
-        return;
-      }
-      setShowPublicHome(false);
-      setBookingSlug(null);
-      setShowRenewPage(false);
-      setCurrentPage(page);
-    },
-    [isAdmin, isBarber, isAuthenticated, authUser, hasActiveSubscription, isAdminUrl, onNavigateToAuth]
-  );
+    const isPaidPage = page === 'revenue' || page === 'expenses' || page === 'bookings';
+    if (isPaidPage && !hasActiveSubscription) {
+      setRedirectToPage(page); setShowRenewPage(true); return;
+    }
+    setShowPublicHome(false); setBookingSlug(null); setShowRenewPage(false); setCurrentPage(page);
+  }, [isAdmin, isBarber, isAuthenticated, authUser, hasActiveSubscription, isAdminUrl, onNavigateToAuth]);
 
   const handleNavigateToLogin = () => onNavigateToAuth('login');
   const handleNavigateToRegister = () => onNavigateToAuth('register');
@@ -411,100 +295,67 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
       if (navigator.share) {
         await navigator.share({ title: 'LE COUPE', text: 'Gerez votre salon comme un pro avec LE COUPE', url });
       } else {
-        await navigator.clipboard.writeText(url);
-        setCopied(true);
+        await navigator.clipboard.writeText(url); setCopied(true);
         setTimeout(() => setCopied(false), 2000);
       }
     } catch {}
   };
 
-  if (ticketNumber) {
-    return <TicketPage ticketNumber={ticketNumber} />;
-  }
+  if (ticketNumber) return <TicketPage ticketNumber={ticketNumber} />;
 
   if (currentPage === 'booking' && bookingSlug) {
-    return (
-      <div className="min-h-screen bg-zinc-950">
-        <BookingPage slug={bookingSlug} />
-      </div>
-    );
+    return (<div className="min-h-screen bg-zinc-950"><BookingPage slug={bookingSlug} /></div>);
   }
 
   if (showRenewPage && authUser && !checkingAdmin && accountType) {
     return (
       <SubscribePage
-        userId={authUser.id}
-        userEmail={authUser.email}
-        userFullName={authUser.fullName || ''}
-        accountType={accountType ?? undefined}
-        onAccountTypeChosen={handleAccountTypeChosen}
+        userId={authUser.id} userEmail={authUser.email} userFullName={authUser.fullName || ''}
+        accountType={accountType ?? undefined} onAccountTypeChosen={handleAccountTypeChosen}
         onSubscribed={() => {
-          setShowRenewPage(false);
-          setCurrentPage(redirectToPage || 'home');
-          setRedirectToPage(null);
-          window.location.reload();
+          setShowRenewPage(false); setCurrentPage(redirectToPage || 'home');
+          setRedirectToPage(null); window.location.reload();
         }}
-        onNavigateToPage={navigateToPage}
-        isAuthenticated={isAuthenticated}
+        onNavigateToPage={navigateToPage} isAuthenticated={isAuthenticated}
         onNavigateToLogin={handleNavigateToLogin}
       />
     );
   }
 
   if (isAdminUrl && !authUser) {
-    return (
-      <div className="min-h-[100dvh] bg-zinc-950 flex items-center justify-center">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-white" />
-      </div>
-    );
+    return (<div className="min-h-[100dvh] bg-zinc-950 flex items-center justify-center">
+      <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-white" /></div>);
   }
 
   if (showPublicHome && !isAdminUrl) {
     return (
       <PublicHomePage
-        onNavigateToBooking={navigateToBooking}
-        onNavigateToLogin={handleNavigateToLogin}
-        onNavigateToRegister={handleNavigateToRegister}
-        isAuthenticated={isAuthenticated}
-        currentUserId={authUser?.id || null}
-        onNavigateToPage={navigateToPage}
+        onNavigateToBooking={navigateToBooking} onNavigateToLogin={handleNavigateToLogin}
+        onNavigateToRegister={handleNavigateToRegister} isAuthenticated={isAuthenticated}
+        currentUserId={authUser?.id || null} onNavigateToPage={navigateToPage}
       />
     );
   }
 
   if (!sessionRestored || checkingAdmin || !authUser) {
-    return (
-      <div className="min-h-[100dvh] bg-zinc-950 flex items-center justify-center">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-white" />
-      </div>
-    );
+    return (<div className="min-h-[100dvh] bg-zinc-950 flex items-center justify-center">
+      <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-white" /></div>);
   }
 
   if (!accountType) {
     return (
-      <AccountTypeSelect
-        userFullName={authUser.fullName || authUser.email}
-        initialType={null}
-        saving={savingAccountType}
-        error={accountTypeError}
-        onConfirm={handleAccountTypeChosen}
-        onLogout={onLogout}
-      />
+      <AccountTypeSelect userFullName={authUser.fullName || authUser.email} initialType={null}
+        saving={savingAccountType} error={accountTypeError} onConfirm={handleAccountTypeChosen} onLogout={onLogout} />
     );
   }
 
   if (isAdminUrl && isBarber) {
-    window.history.replaceState({}, '', '/');
-    setShowPublicHome(false);
-    setCurrentPage('home');
+    window.history.replaceState({}, '', '/'); setShowPublicHome(false); setCurrentPage('home');
   }
 
   return (
     <RequirePhoneNumber userId={authUser.id}>
-      {showChangePassword && (
-        <ChangePasswordModal onClose={() => setShowChangePassword(false)} />
-      )}
-
+      {showChangePassword && <ChangePasswordModal onClose={() => setShowChangePassword(false)} />}
       <div className="min-h-[100dvh] bg-zinc-950 overflow-x-hidden">
         <header className="bg-black border-b border-zinc-800 sticky top-0 z-40">
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
@@ -520,7 +371,6 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
                   </p>
                 </div>
               </div>
-
               <div className="flex items-center gap-1.5 sm:gap-2">
                 <button onClick={handleShare} className="p-2 text-zinc-400 hover:text-white rounded-lg hover:bg-zinc-800 transition" title="Partager">
                   {copied ? <Check className="w-5 h-5 text-green-400" /> : <Share2 className="w-5 h-5" />}
@@ -540,8 +390,7 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
           {renewalAlert.show && currentPage !== 'admin' && (
             <div className="bg-yellow-950 border border-yellow-700 text-yellow-300 text-sm rounded-xl px-4 py-3 mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <span className="flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 shrink-0" />
-                {renewalAlert.message}
+                <AlertTriangle className="w-4 h-4 shrink-0" />{renewalAlert.message}
               </span>
               <button onClick={() => setShowRenewPage(true)} className="bg-white text-black px-4 py-2 rounded-lg font-bold whitespace-nowrap">
                 Payer maintenant
@@ -557,12 +406,10 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
                 <ReferralProgram userId={authUser.id} userName={authUser.fullName || authUser.email} />
               )}
               {isBarber ? (
-                <BarberRevenueView
-                  barberProfileId={authUser.id}
+                <BarberRevenueView barberProfileId={authUser.id}
                   showToast={(msg: string) => console.log('[barber]', msg)}
                   hasSubscription={hasActiveSubscription}
-                  onSubscribe={() => { setRedirectToPage('home'); setShowRenewPage(true); }}
-                />
+                  onSubscribe={() => { setRedirectToPage('home'); setShowRenewPage(true); }} />
               ) : (
                 <>
                   <ServiceSelector userId={authUser.id} salonName={salonName} authUser={authUser} onConfirm={handleServiceConfirm} />
@@ -573,9 +420,7 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
           )}
 
           {currentPage === 'bookings' && <BookingSettingsPage userId={authUser.id} />}
-
           {currentPage === 'revenue' && !isBarber && <RevenuePage userId={authUser.id} refreshTrigger={refreshTrigger} />}
-
           {currentPage === 'expenses' && !isBarber && <ExpensesPage userId={authUser.id} onExpenseAdded={handleExpenseAdded} />}
           {currentPage === 'admin' && !isBarber && <AdminPanel currentUserId={authUser.id} isAdmin={isAdmin} />}
         </main>
