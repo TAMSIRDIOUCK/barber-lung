@@ -7,8 +7,6 @@ import { LandingPage } from './LandingPage';
 import { Scissors } from 'lucide-react';
 import type { User, Session } from '@supabase/supabase-js';
 import PublicHomePage from './PublicHomePage';
-import BarberRevenuePage from './BarberRevenuePage';
-import { BarberAccessCodeSetup } from './BarberAccessCodeSetup';
 
 type AppState = 'loading' | 'publicHome' | 'landing' | 'auth' | 'subscribe' | 'app';
 type AccountType = 'salon' | 'barber';
@@ -353,7 +351,6 @@ export function ClientApp() {
     if (page === 'history') return;
     if (!isAuthenticated || !user) { handleNavigateToAuth('login'); return; }
 
-    // Un Barber n'a pas accès à Revenus / Dépenses
     if (accountType === 'barber' && (page === 'revenue' || page === 'expenses')) {
       setAppState('app');
       return;
@@ -447,24 +444,16 @@ export function ClientApp() {
   }
 
   if (appState === 'app' && authUser && AppComponent) {
+    // ✅ Plus de rendu plein écran BarberAccessCodeSetup + BarberRevenuePage.
+    //    La page « Mes revenus » et « Invitations » sont gérées par App.tsx via
+    //    les onglets de la barre du bas.
     return (
-      <>
-        <AppComponent
-          authUser={authUser}
-          onLogout={handleLogout}
-          isAuthenticated={isAuthenticated}
-          onNavigateToAuth={handleNavigateToAuth}
-        />
-        {/* Si barber : afficher la page de revenus + setup du code */}
-        {accountType === 'barber' && (
-          <div className="fixed inset-0 z-40 overflow-y-auto bg-black/90 p-4">
-            <div className="max-w-3xl mx-auto space-y-4 py-8">
-              <BarberAccessCodeSetup barberUserId={authUser.id} />
-              <BarberRevenuePage barberUserId={authUser.id} />
-            </div>
-          </div>
-        )}
-      </>
+      <AppComponent
+        authUser={authUser}
+        onLogout={handleLogout}
+        isAuthenticated={isAuthenticated}
+        onNavigateToAuth={handleNavigateToAuth}
+      />
     );
   }
 
