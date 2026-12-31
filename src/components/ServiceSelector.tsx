@@ -1,6 +1,6 @@
 // src/components/ServiceSelector.tsx
 import { useState, useRef, useEffect, useMemo } from 'react';
-import { Scissors, Sparkles, Baby, X, Printer, Box, Plus, Trash2, Edit2, AlertCircle, MoreHorizontal, Check } from 'lucide-react';
+import { Scissors, Sparkles, Baby, X, Printer, Box, Plus, Trash2, Edit2, AlertCircle, MoreHorizontal, Check, UserPlus } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { BarberManager } from './BarberManager';
 import type { AuthUser } from './Clientapp';
@@ -210,13 +210,168 @@ function EditModal({ item, type, onSave, onClose }: {
   );
 }
 
+// ✅ Modal d'invitation de barber
+function InviteBarberModal({ userId, onClose, onSuccess }: { 
+  userId: string; 
+  onClose: () => void;
+  onSuccess?: () => void;
+}) {
+  const [code, setCode] = useState('');
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  const handleInvite = async () => {
+    const trimmed = code.trim().toUpperCase();
+    if (!trimmed) {
+      setError('Code requis');
+      return;
+    }
+    setLoading(true);
+    setError('');
+
+    try {
+      const { data: invitation, error: invError } = await supabase
+        .from('barber_invitations')
+        .select('*')
+        .eq('invite_code', trimmed)
+        .eq('status', 'pending')
+        .maybeSingle();
+
+      if (invError) throw invError;
+
+      if (!invitation) {
+        setError("Code d'invitation invalide ou déjà utilisé");
+        setLoading(false);
+        return;
+      }
+
+      if (invitation.expires_at && new Date(invitation.expires_at) < new Date()) {
+        setError("Ce code d'invitation a expiré");
+        setLoading(false);
+        return;
+      }
+
+      if (invitation.salon_user_id !== userId) {
+        setError("Ce code n'appartient pas à votre salon");
+        setLoading(false);
+        return;
+      }
+
+      const { error: updateError } = await supabase
+        .from('barber_invitations')
+        .update({ 
+          status: 'accepted', 
+          accepted_at: new Date().toISOString() 
+        })
+        .eq('id', invitation.id);
+
+      if (updateError) throw updateError;
+
+      const { data: existingBarber } = await supabase
+        .from('barbers')
+        .select('id')
+        .eq('user_id', invitation.barber_user_id)
+        .eq('salon_user_id', userId)
+        .maybeSingle();
+
+      if (!existingBarber) {
+        const { error: insertError } = await supabase
+          .from('barbers')
+          .insert([{
+            user_id: invitation.barber_user_id,
+            salon_user_id: userId,
+            name: invitation.barber_name || 'Barber',
+            status: 'active',
+            created_at: new Date().toISOString(),
+          }]);
+
+        if (insertError) {
+          console.warn('[InviteBarber] Erreur insertion barber:', insertError);
+        }
+      }
+
+      onSuccess?.();
+      onClose();
+    } catch (err: any) {
+      console.error('[InviteBarber] Erreur:', err);
+      setError(err?.message || "Erreur lors de l'invitation");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <ModalPortal onClose={onClose}>
+      <div className="bg-zinc-900 rounded-2xl max-w-md w-full p-6 border border-zinc-700">
+        <div className="flex justify-between items-center mb-6">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 bg-white rounded-xl flex items-center justify-center">
+              <UserPlus className="w-5 h-5 text-black" />
+            </div>
+            <h3 className="text-xl font-bold text-white">Inviter un barber</h3>
+          </div>
+          <button onClick={onClose} className="text-gray-400 hover:text-white">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <p className="text-zinc-400 text-sm mb-4">
+          Saisissez le code d'invitation que le barber vous a transmis. L'invitation sera établie automatiquement.
+        </p>
+
+        <div className="space-y-4">
+          <div>
+            <label className="block text-sm font-medium text-gray-300 mb-2">
+              Code d'invitation <span className="text-red-400">*</span>
+            </label>
+            <input
+              type="text"
+              placeholder="Ex: ABC123"
+              value={code}
+              onChange={(e) => {
+                setCode(e.target.value.toUpperCase());
+                setError('');
+              }}
+              className="w-full p-3 rounded-xl bg-zinc-800 text-white border border-zinc-700 focus:outline-none focus:border-white transition-colors font-mono text-center text-lg tracking-widest"
+              autoFocus
+              maxLength={10}
+            />
+          </div>
+
+          {error && (
+            <div className="flex items-center gap-2 text-red-400 text-sm bg-red-950/30 p-3 rounded-xl">
+              <AlertCircle className="w-4 h-4 flex-shrink-0" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          <div className="flex gap-3 pt-2">
+            <button
+              onClick={handleInvite}
+              disabled={loading || !code.trim()}
+              className="flex-1 bg-white text-black py-3 rounded-xl font-semibold hover:bg-gray-200 transition disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {loading ? 'Vérification...' : "Valider l'invitation"}
+            </button>
+            <button
+              onClick={onClose}
+              className="flex-1 bg-zinc-800 text-white py-3 rounded-xl font-semibold hover:bg-zinc-700 transition"
+            >
+              Annuler
+            </button>
+          </div>
+        </div>
+      </div>
+    </ModalPortal>
+  );
+}
+
 export function ServiceSelector({ userId, salonName, authUser, onConfirm }: ServiceSelectorProps) {
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [selectedService, setSelectedService] = useState<Service | null>(null);
   const [selectedBarber, setSelectedBarber] = useState<string | null>(null);
   const [selectedProducts, setSelectedProducts] = useState<string[]>([]);
   const [selectedSoins, setSelectedSoins] = useState<string[]>([]);
-  // ✅ CHANGEMENT: Permettre la sélection MULTIPLE des teintures
   const [selectedTeintureIds, setSelectedTeintureIds] = useState<number[]>([]);
   const [ticketData, setTicketData] = useState<any | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -225,6 +380,7 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
   const [editModal, setEditModal] = useState<{ item: any; type: 'service' | 'product' | 'soin' | 'teinture'; category?: string } | null>(null);
   const [activeMenuId, setActiveMenuId] = useState<string | null>(null);
   const [addModal, setAddModal] = useState<{ type: string; onAdd: (name: string, price: number) => Promise<string | null>; placeholder: string } | null>(null);
+  const [inviteBarberModal, setInviteBarberModal] = useState(false);
   const ticketRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
@@ -235,7 +391,6 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
   const [soinOptions, setSoinOptions] = useState<SoinOption[]>([]);
   const [teintureSuppOptions, setTeintureSuppOptions] = useState<TeintureSuppOption[]>([]);
 
-  // Fermer le menu au clic ailleurs
   useEffect(() => {
     const handleClickOutside = (event: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
@@ -272,22 +427,15 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
     load();
   }, [userId]);
 
-  // ✅ CHANGEMENT: Récupérer toutes les teintures sélectionnées
   const selectedTeintures = useMemo(
     () => teintureSuppOptions.filter((t) => t.id !== undefined && selectedTeintureIds.includes(t.id)),
     [teintureSuppOptions, selectedTeintureIds]
   );
 
-  // ✅ CHANGEMENT: Calculer le total avec toutes les teintures sélectionnées
   const totalAmount = useMemo(() => {
     if (!selectedService) return 0;
     let total = selectedService.basePrice;
-    
-    // Ajouter le prix de chaque teinture sélectionnée
-    selectedTeintures.forEach((teinture) => {
-      total += teinture.price;
-    });
-    
+    selectedTeintures.forEach((teinture) => { total += teinture.price; });
     selectedProducts.forEach((name) => { 
       const p = productOptions.find((p) => p.name === name); 
       if (p) total += p.price; 
@@ -305,12 +453,9 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
     setList((prev) => prev.includes(name) ? prev.filter((i) => i !== name) : [...prev, name]);
   };
 
-  // ✅ CHANGEMENT: Fonction pour basculer la sélection d'une teinture
   const toggleTeinture = (id: number) => {
     setSelectedTeintureIds((prev) => 
-      prev.includes(id) 
-        ? prev.filter((tId) => tId !== id) 
-        : [...prev, id]
+      prev.includes(id) ? prev.filter((tId) => tId !== id) : [...prev, id]
     );
   };
 
@@ -319,7 +464,6 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
     setSelectedProducts([]); setSelectedSoins([]); setSelectedTeintureIds([]);
   };
 
-  // CRUD Services
   const addService = async (cat: string, name: string, price: number): Promise<string | null> => {
     if (services[cat].find((s) => s.name === name)) return 'Nom déjà utilisé';
     const { data, error } = await supabase.from('catalogue_services')
@@ -353,7 +497,6 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
     }
   };
 
-  // CRUD Produits
   const addProduct = async (name: string, price: number): Promise<string | null> => {
     if (productOptions.find((p) => p.name === name)) return 'Nom déjà utilisé';
     const { data, error } = await supabase.from('catalogue_produits').insert([{ name, price, user_id: userId }]).select().single();
@@ -380,7 +523,6 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
     if (!error) setProductOptions((prev) => prev.map((p) => p.id === id ? { ...p, name, price } : p));
   };
 
-  // CRUD Soins
   const addSoin = async (name: string, price: number): Promise<string | null> => {
     if (soinOptions.find((s) => s.name === name)) return 'Nom déjà utilisé';
     const { data, error } = await supabase.from('catalogue_soins').insert([{ name, price, user_id: userId }]).select().single();
@@ -407,7 +549,6 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
     if (!error) setSoinOptions((prev) => prev.map((s) => s.id === id ? { ...s, name, price } : s));
   };
 
-  // CRUD Teinture Supp
   const addTeintureSupp = async (name: string, price: number): Promise<string | null> => {
     if (teintureSuppOptions.find((t) => t.name === name)) return 'Nom déjà utilisé';
     const { data, error } = await supabase.from('catalogue_teintures_supp').insert([{ name, price, user_id: userId }]).select().single();
@@ -422,7 +563,6 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
       onConfirm: async () => {
         await supabase.from('catalogue_teintures_supp').delete().eq('id', id);
         setTeintureSuppOptions((prev) => prev.filter((t) => t.id !== id));
-        // ✅ CHANGEMENT: Retirer l'ID des sélections
         setSelectedTeintureIds((prev) => prev.filter((tId) => tId !== id));
         setConfirmDialog(null);
         setActiveMenuId(null);
@@ -451,7 +591,6 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
       }]);
       if (insertError) throw insertError;
       
-      // ✅ CHANGEMENT: Inclure toutes les teintures dans le ticket
       const newTicket = {
         receiptNumber: 'T' + Date.now().toString().slice(-6),
         salonName,
@@ -509,7 +648,6 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
     teinture: 'Teinture', produitSeul: 'Produit et Soins',
   };
 
-  // Composant pour les services
   const ServiceItem = ({ service, category }: { service: Service; category: string }) => {
     const isMenuOpen = activeMenuId === `service-${service.id}`;
 
@@ -610,11 +748,20 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
             <button onClick={resetAll} className="text-zinc-400 text-sm hover:text-white transition">← Retour aux catégories</button>
           </div>
 
-          {/* Coiffeurs */}
+          {/* Coiffeurs — avec bouton + pour inviter */}
           <div>
-            <h4 className="text-white text-base sm:text-xl font-bold mb-3 sm:mb-4">
-              Choisissez un coiffeur : <span className="text-zinc-500 text-sm font-normal">(optionnel)</span>
-            </h4>
+            <div className="flex justify-between items-center mb-3 sm:mb-4">
+              <h4 className="text-white text-base sm:text-xl font-bold">
+                Choisissez un coiffeur : <span className="text-zinc-500 text-sm font-normal">(optionnel)</span>
+              </h4>
+              <button
+                onClick={() => setInviteBarberModal(true)}
+                className="flex items-center gap-1.5 text-zinc-400 hover:text-white text-sm transition bg-zinc-800 hover:bg-zinc-700 px-3 py-1.5 rounded-lg"
+                title="Inviter un barber par code"
+              >
+                <Plus className="w-4 h-4" /> Inviter
+              </button>
+            </div>
             <BarberManager
               userId={userId}
               onSelect={(barber) => {
@@ -796,7 +943,7 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
             </div>
           </div>
 
-          {/* ✅ Teinture - SÉLECTION MULTIPLE */}
+          {/* Teinture - SÉLECTION MULTIPLE */}
           {selectedCategory !== 'teinture' && selectedCategory !== 'produitSeul' && (
             <div className="bg-zinc-900 border border-zinc-700 p-4 sm:p-6 rounded-xl">
               <div className="flex justify-between items-center mb-3">
@@ -811,7 +958,6 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
               {teintureSuppOptions.length === 0 && (
                 <p className="text-zinc-500 text-sm mb-3">Aucune option teinture</p>
               )}
-              {/* ✅ Afficher le nombre de teintures sélectionnées */}
               {selectedTeintureIds.length > 0 && (
                 <div className="mb-3 text-sm text-green-400">
                   {selectedTeintureIds.length} teinture{selectedTeintureIds.length > 1 ? 's' : ''} sélectionnée{selectedTeintureIds.length > 1 ? 's' : ''}
@@ -819,7 +965,6 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
               )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:gap-3">
                 {teintureSuppOptions.map((t) => {
-                  // ✅ Vérifier si cette teinture est sélectionnée
                   const isSelected = t.id !== undefined && selectedTeintureIds.includes(t.id);
                   const isMenuOpen = activeMenuId === `teinture-${t.id}`;
 
@@ -829,7 +974,6 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
                       className={`relative bg-zinc-800 rounded-lg p-3 transition-all cursor-pointer ${
                         isSelected ? 'ring-2 ring-green-500 bg-green-950/20' : 'hover:bg-zinc-750'
                       }`}
-                      // ✅ Basculer la sélection de cette teinture
                       onClick={() => t.id !== undefined && toggleTeinture(t.id)}
                     >
                       <div 
@@ -929,7 +1073,6 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
                 <span>{formatCFA(ticketData.basePrice)}</span>
               </div>
 
-              {/* ✅ Afficher TOUTES les teintures sélectionnées */}
               {ticketData.teintures && ticketData.teintures.length > 0 && (
                 <>
                   <h3 className="font-bold text-black mt-3 mb-1">Teintures :</h3>
@@ -1007,12 +1150,18 @@ export function ServiceSelector({ userId, salonName, authUser, onConfirm }: Serv
         />
       )}
 
-      {/* Modal d'ajout */}
       {addModal && (
         <AddModal
           onAdd={addModal.onAdd}
           placeholder={addModal.placeholder}
           onClose={() => setAddModal(null)}
+        />
+      )}
+
+      {inviteBarberModal && (
+        <InviteBarberModal
+          userId={userId}
+          onClose={() => setInviteBarberModal(false)}
         />
       )}
     </div>

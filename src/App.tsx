@@ -114,7 +114,7 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
 
   const renewalAlert = useMemo(() => {
     if (!authUser) return { show: false, message: '' };
-    const paidFeatures = isBarber ? 'a vos reservations' : 'a vos revenus, depenses et reservations';
+    const paidFeatures = isBarber ? 'a vos revenus et reservations' : 'a vos revenus, depenses et reservations';
     const priceInfo = isBarber ? ` Offre Barber : ${BARBER_PRICE_TEXT}.` : '';
 
     if (!authUser.subscription) {
@@ -328,7 +328,7 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
     }
   }, [isAuthenticated, authUser, isAdminUrl]);
 
-  // Un barber n'a ni page Revenus ni page Dépenses : ses revenus sont dans Services
+  // Un barber n'a ni page Revenus ni page Dépenses
   useEffect(() => {
     if (!isBarber) return;
     if (currentPage === 'expenses' || currentPage === 'revenue') {
@@ -560,6 +560,8 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
                 <BarberRevenueView
                   barberProfileId={authUser.id}
                   showToast={(msg: string) => console.log('[barber]', msg)}
+                  hasSubscription={hasActiveSubscription}
+                  onSubscribe={() => { setRedirectToPage('home'); setShowRenewPage(true); }}
                 />
               ) : (
                 <>
