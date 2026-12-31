@@ -87,12 +87,48 @@ export function BarberRevenueView({ barberProfileId, showToast, hasSubscription,
   const [error, setError] = useState('');
   const [code, setCode] = useState('');
   const [codeError, setCodeError] = useState('');
+  const [creatingCode, setCreatingCode] = useState(false);
 
+  // ✅ Charge le code existant depuis profiles4.access_code
+  const loadCode = useCallback(async () => {
+    try {
+      const { data, error: fetchError } = await supabase
+        .from('profiles4')
+        .select('access_code')
+        .eq('id', barberProfileId)
+        .maybeSingle();
+
+      if (fetchError) {
+        console.warn('[BarberRevenueView] Lecture code:', fetchError);
+        return;
+      }
+
+      if (data?.access_code && String(data.access_code).trim().length > 0) {
+        setCode(String(data.access_code));
+      }
+    } catch (e) {
+      console.warn('[BarberRevenueView] Erreur lecture code:', e);
+    }
+  }, [barberProfileId]);
+
+  // ✅ Crée/génère le code via la fonction RPC generate_my_barber_code
   const createCode = async () => {
     setCodeError('');
-    const { data, error: rpcError } = await supabase.rpc('get_my_barber_code');
-    if (rpcError || !data) setCodeError("Le code n'a pas pu être créé. Réessayez.");
-    else setCode(String(data));
+    setCreatingCode(true);
+    try {
+      const { data, error: rpcError } = await supabase.rpc('generate_my_barber_code');
+      if (rpcError || !data) {
+        console.error('[BarberRevenueView] RPC generate_my_barber_code:', rpcError);
+        setCodeError("Le code n'a pas pu être créé. Réessayez.");
+      } else {
+        setCode(String(data));
+      }
+    } catch (e) {
+      console.error('[BarberRevenueView] Erreur createCode:', e);
+      setCodeError("Le code n'a pas pu être créé. Réessayez.");
+    } finally {
+      setCreatingCode(false);
+    }
   };
 
   const load = useCallback(async () => {
@@ -150,8 +186,8 @@ export function BarberRevenueView({ barberProfileId, showToast, hasSubscription,
     }
   }, [barberProfileId]);
 
-  // showToast est recréé à chaque rendu par App : il ne doit pas relancer le chargement
   useEffect(() => { load(); }, [load]);
+  useEffect(() => { loadCode(); }, [loadCode]);
 
   const respond = async (inv: Invitation, accept: boolean) => {
     setBusyId(inv.id);
@@ -190,7 +226,6 @@ export function BarberRevenueView({ barberProfileId, showToast, hasSubscription,
   const total = shown.reduce((s, c) => s + c.amount, 0);
   const bookingCount = bookingDates.filter((d) => inPeriod(d, period)).length;
 
-  // La part n'est affichée que si la table contient un taux de commission
   const hasRate = active.some((i) => i.commission_rate != null);
   const share = shown.reduce((s, c) => {
     const rate = Number(active.find((i) => i.id === c.invitationId)?.commission_rate ?? 0);
@@ -214,12 +249,18 @@ export function BarberRevenueView({ barberProfileId, showToast, hasSubscription,
         {code ? (
           <p className="text-white text-2xl font-bold tracking-widest text-center select-all">{code}</p>
         ) : (
-          <button onClick={createCode} className="w-full bg-white text-black py-2 rounded-lg font-bold">
-            Créer mon code
+          <button
+            onClick={createCode}
+            disabled={creatingCode}
+            className="w-full bg-white text-black py-2 rounded-lg font-bold disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            {creatingCode ? 'Création...' : 'Créer mon code'}
           </button>
         )}
         {codeError && <p className="text-red-400 text-sm mt-2">{codeError}</p>}
-        <button onClick={load} className="text-zinc-400 text-xs underline mt-3">Actualiser les invitations</button>
+        <button onClick={() => { load(); loadCode(); }} className="text-zinc-400 text-xs underline mt-3">
+          Actualiser les invitations
+        </button>
       </div>
 
       {pending.map((inv) => (
