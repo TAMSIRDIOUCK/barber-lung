@@ -33,11 +33,55 @@ function getSupabaseClient() {
 
       // ✅ Flow PKCE (plus sécurisé pour les SPA)
       flowType: 'pkce',
+
+      // ✅ Évite les refresh concurrents entre onglets
+      //    (sinon 2 onglets ouverts peuvent se voler le refresh token
+      //     et provoquer une déconnexion aléatoire)
+      lock: typeof navigator !== 'undefined' && (navigator as any).locks
+        ? (navigator as any).locks.request.bind((navigator as any).locks)
+        : undefined,
+    },
+
+    // ✅ Réessaie automatiquement les requêtes réseau qui échouent
+    //    (utile en cas de micro-coupure mobile)
+    global: {
+      fetch: (...args) => {
+        const [input, init] = args;
+        return fetch(input, {
+          ...init,
+          // garde le comportement par défaut, mais force pas de cache
+          cache: 'no-store',
+        }).catch(async (err) => {
+          // Retry une fois après 800ms en cas d'erreur réseau transitoire
+          await new Promise((r) => setTimeout(r, 800));
+          return fetch(input, init);
+        });
+      },
     },
   });
 }
 
 export const supabase = getSupabaseClient();
+
+// ✅ Force le rafraîchissement du token quand l'utilisateur revient sur l'onglet
+//    (évite les "AuthSessionMissingError" après un long moment d'inactivité
+//     ou une mise en veille de l'ordinateur)
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      supabase.auth.getSession().catch(() => {
+        // Si la session est expirée, Supabase autoRefreshToken la rafraîchira
+      });
+    }
+  });
+}
+
+// ✅ Force le rafraîchissement au retour en ligne (mobile / coupure wifi)
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => {
+    supabase.auth.getSession().catch(() => {});
+  });
+}
 
 export interface Service {
   id: string;

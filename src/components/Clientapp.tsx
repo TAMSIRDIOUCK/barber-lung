@@ -7,11 +7,12 @@ import { LandingPage } from './LandingPage';
 import { Scissors } from 'lucide-react';
 import type { User, Session } from '@supabase/supabase-js';
 import PublicHomePage from './PublicHomePage';
+import BarberRevenuePage from './BarberRevenuePage';
+import { BarberAccessCodeSetup } from './BarberAccessCodeSetup';
 
 type AppState = 'loading' | 'publicHome' | 'landing' | 'auth' | 'subscribe' | 'app';
 type AccountType = 'salon' | 'barber';
 
-// Type exporté pour App.tsx
 export interface AuthUser {
   id: string;
   email: string;
@@ -66,7 +67,6 @@ export function ClientApp() {
   const [appState, setAppState] = useState<AppState>('loading');
   const [user, setUser] = useState<User | null>(null);
   const [activeSub, setActiveSub] = useState<AuthUser['subscription'] | null>(null);
-  // Type de compte chargé depuis profiles_v3 : 'salon' (complet) ou 'barber' (limité)
   const [accountType, setAccountType] = useState<AccountType>('salon');
   const initLock = useRef(false);
   const [AppComponent, setAppComponent] = useState<React.ComponentType<{
@@ -77,16 +77,8 @@ export function ClientApp() {
   }> | null>(null);
   const [authScreen, setAuthScreen] = useState<'login' | 'register' | null>(null);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
-
-  // ✅ Garde-fou : évite que l'effet de restauration initiale soit écrasé
-  //    par un événement SIGNED_OUT transitoire (ex: token expiré pendant
-  //    un refresh en arrière-plan). La session est considérée valide
-  //    tant qu'un refresh n'a pas explicitement échoué.
   const restorationDoneRef = useRef(false);
 
-  // ────────────────────────────────────────────────────────────────
-  // initUser : charge le type de compte, puis l'abonnement.
-  // ────────────────────────────────────────────────────────────────
   const initUser = useCallback(async (u: User) => {
     if (initLock.current) return;
     initLock.current = true;
@@ -128,11 +120,8 @@ export function ClientApp() {
       }
 
       const now = new Date();
-
       const validSubs = (subs || []).filter((s: Subscription) => {
-        const statusOk = ['active', 'actif'].includes(
-          (s.status ?? '').toLowerCase().trim()
-        );
+        const statusOk = ['active', 'actif'].includes((s.status ?? '').toLowerCase().trim());
         const dateOk = !s.expires_at || new Date(s.expires_at) > now;
         return statusOk && dateOk;
       });
@@ -144,28 +133,19 @@ export function ClientApp() {
       }
 
       const s = validSubs[0];
-
       let planName = 'Mensuel';
       let planPrice: number = 5000;
 
       if (s.plan_id) {
         try {
           const { data: plan } = await withTimeout(
-            supabase
-              .from('subscription_plans')
-              .select('name, price')
-              .eq('id', s.plan_id)
-              .maybeSingle(),
+            supabase.from('subscription_plans').select('name, price').eq('id', s.plan_id).maybeSingle(),
             5000
           );
-
           if (plan) {
             const p = plan as Plan;
             planName = p.name ?? 'Mensuel';
-            planPrice =
-              typeof p.price === 'number'
-                ? p.price
-                : parseFloat(p.price) || 5000;
+            planPrice = typeof p.price === 'number' ? p.price : parseFloat(p.price) || 5000;
           }
         } catch {
           console.warn('Plan fetch failed');
@@ -175,9 +155,7 @@ export function ClientApp() {
       setActiveSub({
         id: s.id,
         status: s.status,
-        expires_at:
-          s.expires_at ??
-          new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+        expires_at: s.expires_at ?? new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
         plan_name: planName,
         plan_price: planPrice,
       });
@@ -192,21 +170,17 @@ export function ClientApp() {
     }
   }, []);
 
-  // Vérifier le statut de l'abonnement après paiement
   const checkSubscriptionStatus = useCallback(async (subscriptionId: string) => {
     let attempts = 0;
     const maxAttempts = 15;
 
     const finish = async () => {
       const { data: { session } } = await supabase.auth.getSession();
-      if (session?.user) {
-        await initUser(session.user);
-      }
+      if (session?.user) await initUser(session.user);
     };
 
     const checkInterval = setInterval(async () => {
       attempts++;
-
       try {
         const { data: subscription, error } = await supabase
           .from('subscriptions')
@@ -214,9 +188,7 @@ export function ClientApp() {
           .eq('id', parseInt(subscriptionId))
           .maybeSingle();
 
-        if (error) {
-          console.error('Erreur requête:', error);
-        }
+        if (error) console.error('Erreur requête:', error);
 
         if (subscription?.status === 'active' || attempts >= maxAttempts) {
           clearInterval(checkInterval);
@@ -232,22 +204,16 @@ export function ClientApp() {
     }, 2000);
   }, [initUser]);
 
-  // ✅ Restauration initiale de session depuis localStorage
-  //    (getSession ne fait PAS de requête réseau → instantané,
-  //     aucun flash de déconnexion au démarrage)
   useEffect(() => {
     let cancelled = false;
-
     (async () => {
       try {
         const { data: { session } } = await supabase.auth.getSession();
         if (cancelled) return;
 
         if (session?.user) {
-          // Session trouvée dans localStorage → on entre directement dans l'app
           await initUser(session.user);
         } else {
-          // Aucune session → page publique
           setAppState('publicHome');
           setIsAuthenticated(false);
         }
@@ -261,11 +227,9 @@ export function ClientApp() {
         if (!cancelled) restorationDoneRef.current = true;
       }
     })();
-
     return () => { cancelled = true; };
   }, [initUser]);
 
-  // Vérifier le retour de paiement
   useEffect(() => {
     const handlePaymentReturn = async () => {
       const params = new URLSearchParams(window.location.search);
@@ -311,10 +275,7 @@ export function ClientApp() {
 
       if (paymentStatus === 'success' || paymentStatus === 'cancelled') {
         const { data: { session } } = await supabase.auth.getSession();
-        if (session?.user) {
-          await initUser(session.user);
-        }
-
+        if (session?.user) await initUser(session.user);
         sessionStorage.removeItem('payment_status');
         window.history.replaceState({}, document.title, '/');
         return;
@@ -322,9 +283,7 @@ export function ClientApp() {
 
       if (isSuccess || isCancelled) {
         const { data: { session } } = await supabase.auth.getSession();
-        if (session?.user) {
-          await initUser(session.user);
-        }
+        if (session?.user) await initUser(session.user);
         window.history.replaceState({}, document.title, '/');
       }
     };
@@ -333,39 +292,22 @@ export function ClientApp() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // ✅ Écoute des changements de session (SIGNED_IN, SIGNED_OUT, TOKEN_REFRESHED)
   useEffect(() => {
-    const {
-      data: { subscription: authSub },
-    } = supabase.auth.onAuthStateChange(async (event, session: Session | null) => {
-      // Ne pas traiter INITIAL_SESSION ici : la restauration initiale
-      // est déjà gérée par l'effet ci-dessus (getSession).
+    const { data: { subscription: authSub } } = supabase.auth.onAuthStateChange(async (event, session: Session | null) => {
       if (event === 'INITIAL_SESSION') return;
 
       if (event === 'SIGNED_IN' && session?.user) {
-        // Connexion volontaire (formulaire, OAuth) → on charge le profil
-        if (!initLock.current) {
-          await initUser(session.user);
-        }
+        if (!initLock.current) await initUser(session.user);
         return;
       }
 
-      if (event === 'TOKEN_REFRESHED' && session?.user) {
-        // Le token a été rafraîchi automatiquement → rien à faire,
-        // user et isAuthenticated sont déjà à jour.
-        return;
-      }
+      if (event === 'TOKEN_REFRESHED' && session?.user) return;
 
       if (event === 'SIGNED_OUT') {
-        // ⚠️ Garde-fou : ignorer un SIGNED_OUT transitoire pendant
-        //    la restauration initiale (peut arriver si le token
-        //    expire pile au démarrage avant le refresh auto).
         if (!restorationDoneRef.current) {
           console.warn('[CLIENT] SIGNED_OUT ignoré pendant la restauration');
           return;
         }
-
-        // Déconnexion volontaire (bouton) → reset complet
         initLock.current = false;
         setUser(null);
         setActiveSub(null);
@@ -376,7 +318,6 @@ export function ClientApp() {
         return;
       }
     });
-
     return () => authSub.unsubscribe();
   }, [initUser]);
 
@@ -387,49 +328,30 @@ export function ClientApp() {
     await supabase.auth.signOut();
   };
 
-  // Après paiement / essai : on recharge l'abonnement
   const handleSubscribed = useCallback(async () => {
     if (!user) return;
     await initUser(user);
   }, [user, initUser]);
 
-  // Après connexion (AuthPage). Le verrou d'initUser évite le double chargement.
   const handleAuthSuccess = useCallback(async () => {
     const { data: { session } } = await supabase.auth.getSession();
-    if (session?.user) {
-      await initUser(session.user);
-    }
+    if (session?.user) await initUser(session.user);
     setAuthScreen(null);
   }, [initUser]);
 
-  // Navigation depuis la page publique vers l'authentification
   const handleNavigateToAuth = useCallback((page: 'login' | 'register') => {
     setAuthScreen(page);
     setAppState('landing');
   }, []);
 
-  // Navigation vers la réservation d'un salon
   const handleNavigateToBooking = useCallback((slug: string) => {
     window.location.href = `/booking/${slug}`;
   }, []);
 
-  // ────────────────────────────────────────────────────────────────
-  // Navigation depuis la page publique ET la page d'abonnement.
-  // ────────────────────────────────────────────────────────────────
   const handleNavigateToPage = useCallback((page: 'publicHome' | 'home' | 'revenue' | 'expenses' | 'bookings' | 'history') => {
-    if (page === 'publicHome') {
-      setAppState('publicHome');
-      return;
-    }
-
-    if (page === 'history') {
-      return;
-    }
-
-    if (!isAuthenticated || !user) {
-      handleNavigateToAuth('login');
-      return;
-    }
+    if (page === 'publicHome') { setAppState('publicHome'); return; }
+    if (page === 'history') return;
+    if (!isAuthenticated || !user) { handleNavigateToAuth('login'); return; }
 
     // Un Barber n'a pas accès à Revenus / Dépenses
     if (accountType === 'barber' && (page === 'revenue' || page === 'expenses')) {
@@ -438,15 +360,10 @@ export function ClientApp() {
     }
 
     const isPaidPage = page === 'revenue' || page === 'expenses' || page === 'bookings';
-
-    if (isPaidPage && !activeSub) {
-      setAppState('subscribe');
-    } else {
-      setAppState('app');
-    }
+    if (isPaidPage && !activeSub) setAppState('subscribe');
+    else setAppState('app');
   }, [isAuthenticated, user, activeSub, accountType, handleNavigateToAuth]);
 
-  // Importer App dynamiquement
   useEffect(() => {
     if (appState === 'app') {
       import('../App').then(module => {
@@ -455,8 +372,6 @@ export function ClientApp() {
     }
   }, [appState]);
 
-  // authUser mémorisé : sans ça, App.tsx reçoit un nouvel objet à chaque rendu
-  // et ses useEffect se relancent en boucle.
   const authUser: AuthUser | null = useMemo(() => {
     if (!user) return null;
     return {
@@ -465,16 +380,10 @@ export function ClientApp() {
       fullName: user.user_metadata?.full_name ?? user.email ?? '',
       accountType,
       subscription: activeSub ?? {
-        id: '',
-        status: 'inactive',
-        expires_at: '',
-        plan_name: 'Gratuit',
-        plan_price: 0,
+        id: '', status: 'inactive', expires_at: '', plan_name: 'Gratuit', plan_price: 0,
       },
     };
   }, [user, accountType, activeSub]);
-
-  // ── UI ──
 
   if (appState === 'loading') {
     return (
@@ -505,14 +414,8 @@ export function ClientApp() {
   if (appState === 'landing') {
     return (
       <LandingPage
-        onGetStarted={() => {
-          setAuthScreen('login');
-          setAppState('auth');
-        }}
-        onBack={() => {
-          setAppState('publicHome');
-          setAuthScreen(null);
-        }}
+        onGetStarted={() => { setAuthScreen('login'); setAppState('auth'); }}
+        onBack={() => { setAppState('publicHome'); setAuthScreen(null); }}
         initialScreen={authScreen}
       />
     );
@@ -521,16 +424,12 @@ export function ClientApp() {
   if (appState === 'auth') {
     return (
       <AuthPage
-        onBack={() => {
-          setAppState('landing');
-          setAuthScreen(null);
-        }}
+        onBack={() => { setAppState('landing'); setAuthScreen(null); }}
         onAuthSuccess={handleAuthSuccess}
       />
     );
   }
 
-  // Page d'abonnement : choix du type si absent, puis offres de ce type uniquement
   if (appState === 'subscribe' && user) {
     return (
       <SubscribePage
@@ -549,24 +448,31 @@ export function ClientApp() {
 
   if (appState === 'app' && authUser && AppComponent) {
     return (
-      <AppComponent
-        authUser={authUser}
-        onLogout={handleLogout}
-        isAuthenticated={isAuthenticated}
-        onNavigateToAuth={handleNavigateToAuth}
-      />
+      <>
+        <AppComponent
+          authUser={authUser}
+          onLogout={handleLogout}
+          isAuthenticated={isAuthenticated}
+          onNavigateToAuth={handleNavigateToAuth}
+        />
+        {/* Si barber : afficher la page de revenus + setup du code */}
+        {accountType === 'barber' && (
+          <div className="fixed inset-0 z-40 overflow-y-auto bg-black/90 p-4">
+            <div className="max-w-3xl mx-auto space-y-4 py-8">
+              <BarberAccessCodeSetup barberUserId={authUser.id} />
+              <BarberRevenuePage barberUserId={authUser.id} />
+            </div>
+          </div>
+        )}
+      </>
     );
   }
 
-  // Fallback
   return (
     <div className="min-h-screen bg-black flex items-center justify-center">
       <div className="text-center space-y-4">
         <p className="text-zinc-400 text-sm">Problème de connexion</p>
-        <button
-          onClick={() => supabase.auth.signOut()}
-          className="bg-white text-black px-6 py-3 rounded-xl text-sm font-bold"
-        >
+        <button onClick={() => supabase.auth.signOut()} className="bg-white text-black px-6 py-3 rounded-xl text-sm font-bold">
           Se déconnecter
         </button>
       </div>

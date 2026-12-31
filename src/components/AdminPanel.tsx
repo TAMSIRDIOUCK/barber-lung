@@ -2,11 +2,11 @@
 import { useState, useEffect, useRef, useMemo } from 'react';
 import {
   Users, Search, X, CheckCircle, XCircle, Eye, Shield,
-  UserCheck, UserX, TrendingUp, DollarSign, Activity, RefreshCw,
+  TrendingUp, DollarSign, Activity, RefreshCw,
   Phone, Calendar, Send, Sparkles, Star, Rocket, AlertTriangle,
   CreditCard, Plus, Edit2, Trash2, Image, Video, Save, Globe,
   EyeOff, Upload, FileImage, FileVideo, CalendarCheck, Gift,
-  Crown, BarChart3, Download, Filter, PieChart, Wallet
+  BarChart3, Download, Filter, PieChart, Wallet
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 
@@ -97,8 +97,6 @@ const PERIOD_LABELS: Record<Period, string> = {
   all: 'Tout',
 };
 
-const PLAN_PRICES: Record<string, number> = { Mensuel: 5000, Annuel: 50000, Gratuit: 0 };
-
 function getPeriodStart(period: Period): Date | null {
   const now = new Date();
   switch (period) {
@@ -139,7 +137,6 @@ export default function AdminPanel({ currentUserId, isAdmin }: AdminPanelProps) 
   const [showDetailsModal, setShowDetailsModal] = useState(false);
   const [processingId, setProcessingId] = useState<string | null>(null);
   const [updatingSubscription, setUpdatingSubscription] = useState<string | null>(null);
-  const [statsLoading, setStatsLoading] = useState(false);
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const [messageText, setMessageText] = useState('');
   const [showMessageModal, setShowMessageModal] = useState(false);
@@ -214,6 +211,7 @@ export default function AdminPanel({ currentUserId, isAdmin }: AdminPanelProps) 
   useEffect(() => {
     if (!isAdmin) return;
     loadAllData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isAdmin, analyticsPeriod]);
 
   useEffect(() => {
@@ -229,6 +227,7 @@ export default function AdminPanel({ currentUserId, isAdmin }: AdminPanelProps) 
       setSelectedFile(null);
       setUploadProgress(0);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showBannerModal]);
 
   // ── File select ────────────────────────────────────────────────────────────
@@ -321,8 +320,8 @@ export default function AdminPanel({ currentUserId, isAdmin }: AdminPanelProps) 
       // 3. Plans
       const { data: plans } = await supabase
         .from('subscription_plans').select('id, name, price, duration_days');
-      const planMap = new Map();
-      plans?.forEach(p => planMap.set(p.id, p));
+      const planMap = new Map<number, any>();
+      plans?.forEach((p: any) => planMap.set(p.id, p));
 
       // 4. Map abonnements
       const subsMap: Record<string, UserSubscription> = {};
@@ -331,7 +330,6 @@ export default function AdminPanel({ currentUserId, isAdmin }: AdminPanelProps) 
       let activePaidSubs = 0;
       let activeSubs = 0;
       let mrr = 0;
-      let totalSubscriptionRevenue = 0;
 
       const today = new Date();
       const alertWindow = new Date();
@@ -357,7 +355,6 @@ export default function AdminPanel({ currentUserId, isAdmin }: AdminPanelProps) 
             activeSubs++;
             if (price > 0) {
               activePaidSubs++;
-              // MRR = prix mensualisé
               if ((plan?.name || '').toLowerCase().includes('annuel')) {
                 mrr += price / 12;
               } else {
@@ -395,6 +392,7 @@ export default function AdminPanel({ currentUserId, isAdmin }: AdminPanelProps) 
       let totalBookingRevenue = 0;
       let totalServices = 0;
       let totalServicesRevenue = 0;
+      let totalSubscriptionRevenue = 0;
 
       try {
         const { data: allTransactions } = await supabase
@@ -405,7 +403,6 @@ export default function AdminPanel({ currentUserId, isAdmin }: AdminPanelProps) 
         const { data: allExpenses } = await supabase
           .from('expenses').select('user_id, amount').in('user_id', userIds);
 
-        // Réservations terminées
         let bookingsQuery = supabase
           .from('bookings')
           .select('salon_user_id, net_amount, service_price, booking_date, status')
@@ -415,8 +412,6 @@ export default function AdminPanel({ currentUserId, isAdmin }: AdminPanelProps) 
         if (periodStartISO) bookingsQuery = bookingsQuery.gte('booking_date', periodStartISO);
         const { data: allBookings } = await bookingsQuery;
 
-        // Services réalisés (via transactions ou table services si disponible)
-        // On utilise les transactions de type 'service' si le champ existe, sinon tout le CA hors réservations
         let servicesQuery = supabase
           .from('transactions')
           .select('user_id, amount, transaction_date_sec')
@@ -428,27 +423,27 @@ export default function AdminPanel({ currentUserId, isAdmin }: AdminPanelProps) 
 
         const bookingCounts: Record<string, number> = {};
         const bookingRevenues: Record<string, number> = {};
-        allBookings?.forEach(b => {
+        allBookings?.forEach((b: any) => {
           bookingCounts[b.salon_user_id] = (bookingCounts[b.salon_user_id] || 0) + 1;
-          const amount = b.net_amount || b.service_price || 0;
+          const amount = Number(b.net_amount || b.service_price || 0);
           bookingRevenues[b.salon_user_id] = (bookingRevenues[b.salon_user_id] || 0) + amount;
         });
 
         const serviceCounts: Record<string, number> = {};
         const serviceRevenues: Record<string, number> = {};
-        serviceTx?.forEach(t => {
+        serviceTx?.forEach((t: any) => {
           serviceCounts[t.user_id] = (serviceCounts[t.user_id] || 0) + 1;
           serviceRevenues[t.user_id] = (serviceRevenues[t.user_id] || 0) + (Number(t.amount) || 0);
         });
 
         userIds.forEach(userId => {
-          const userTransactions = allTransactions?.filter(t => t.user_id === userId) || [];
-          const userExpenses = allExpenses?.filter(e => e.user_id === userId) || [];
+          const userTransactions = allTransactions?.filter((t: any) => t.user_id === userId) || [];
+          const userExpenses = allExpenses?.filter((e: any) => e.user_id === userId) || [];
 
           const transactionCount = userTransactions.length;
-          const totalRevenue = userTransactions.reduce((s, t) => s + (Number(t.amount) || 0), 0);
+          const totalRevenue = userTransactions.reduce((s: number, t: any) => s + (Number(t.amount) || 0), 0);
           const expenseCount = userExpenses.length;
-          const totalExpenses = userExpenses.reduce((s, e) => s + (Number(e.amount) || 0), 0);
+          const totalExpenses = userExpenses.reduce((s: number, e: any) => s + (Number(e.amount) || 0), 0);
 
           const completedBookingsCount = bookingCounts[userId] || 0;
           const bookingRevenue = bookingRevenues[userId] || 0;
@@ -493,9 +488,8 @@ export default function AdminPanel({ currentUserId, isAdmin }: AdminPanelProps) 
           };
         });
 
-        // Revenus d'abonnement dans la période (approx. via subscriptions.start_date)
         let subRevenueInPeriod = 0;
-        subscriptions?.forEach(s => {
+        subscriptions?.forEach((s: any) => {
           if (s.status === 'active' && s.start_date) {
             if (!periodStartISO || s.start_date >= periodStartISO) {
               const plan = s.plan_id ? planMap.get(s.plan_id) : null;
@@ -728,7 +722,7 @@ export default function AdminPanel({ currentUserId, isAdmin }: AdminPanelProps) 
   };
 
   const sendWhatsAppMessage = (
-    phone: string, userName: string, sub: UserSubscription, stats?: UserStats,
+    phone: string, userName: string, _sub: UserSubscription, _stats?: UserStats,
     type: 'marketing' | 'reminder' | 'payment_reminder' | 'early_reminder' | 'referral_invite' | 'booking_promo' | 'reactivation' | 'annual_upsell' | 'congratulations' = 'marketing'
   ) => {
     if (!phone) { showToastMsg('Pas de numéro', 'error'); return; }
@@ -842,12 +836,9 @@ export default function AdminPanel({ currentUserId, isAdmin }: AdminPanelProps) 
         </button>
       </div>
 
-      {/* ═══════════════════════════════════════════════════════════════════════ */}
-      {/* ONGLET ANALYTICS */}
-      {/* ═══════════════════════════════════════════════════════════════════════ */}
+      {/* ═══ ONGLET ANALYTICS ═══ */}
       {tab === 'analytics' && (
         <>
-          {/* Barre période + export */}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2 flex-wrap">
               <Filter className="w-4 h-4 text-zinc-400" />
@@ -866,7 +857,6 @@ export default function AdminPanel({ currentUserId, isAdmin }: AdminPanelProps) 
             </button>
           </div>
 
-          {/* KPIs principaux */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="bg-gradient-to-br from-emerald-900/40 to-emerald-800/20 border border-emerald-500/40 rounded-xl p-4">
               <div className="flex items-center gap-2 text-emerald-400 mb-2">
@@ -901,7 +891,6 @@ export default function AdminPanel({ currentUserId, isAdmin }: AdminPanelProps) 
             </div>
           </div>
 
-          {/* KPIs secondaires */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="bg-zinc-900 border border-zinc-700 rounded-xl p-4">
               <div className="flex items-center gap-2 text-zinc-400 mb-1"><Users className="w-4 h-4" /><span className="text-xs">Utilisateurs</span></div>
@@ -925,7 +914,6 @@ export default function AdminPanel({ currentUserId, isAdmin }: AdminPanelProps) 
             </div>
           </div>
 
-          {/* Tableau analytique par salon */}
           <div className="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden">
             <div className="p-4 border-b border-zinc-800 flex items-center justify-between flex-wrap gap-2">
               <div>
@@ -1004,12 +992,9 @@ export default function AdminPanel({ currentUserId, isAdmin }: AdminPanelProps) 
         </>
       )}
 
-      {/* ═══════════════════════════════════════════════════════════════════════ */}
-      {/* ONGLET UTILISATEURS */}
-      {/* ═══════════════════════════════════════════════════════════════════════ */}
+      {/* ═══ ONGLET UTILISATEURS ═══ */}
       {tab === 'users' && (
         <>
-          {/* Bannières */}
           <div className="bg-zinc-900 border border-zinc-700 rounded-xl p-6">
             <div className="flex justify-between items-center mb-4">
               <div>
@@ -1078,7 +1063,6 @@ export default function AdminPanel({ currentUserId, isAdmin }: AdminPanelProps) 
             )}
           </div>
 
-          {/* Filtres utilisateurs */}
           <div className="flex flex-col sm:flex-row gap-3">
             <div className="flex-1 relative">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500" />
@@ -1094,7 +1078,6 @@ export default function AdminPanel({ currentUserId, isAdmin }: AdminPanelProps) 
             </select>
           </div>
 
-          {/* Tableau utilisateurs */}
           {loading ? (
             <div className="text-center py-12"><div className="animate-spin rounded-full h-8 w-8 border-b-2 border-white mx-auto" /></div>
           ) : filteredUsers.length === 0 ? (
@@ -1230,7 +1213,6 @@ export default function AdminPanel({ currentUserId, isAdmin }: AdminPanelProps) 
             </div>
           )}
 
-          {/* Parrainages */}
           <div className="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden">
             <div className="p-4 border-b border-zinc-800">
               <h3 className="text-white font-bold flex items-center gap-2">

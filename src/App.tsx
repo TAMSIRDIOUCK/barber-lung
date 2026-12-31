@@ -2,7 +2,7 @@
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   Scissors, TrendingUp, DollarSign, LogOut,
-  Share2, Check, Shield, CalendarCheck, AlertTriangle,
+  Share2, Check, CalendarCheck, AlertTriangle,
   Home, KeyRound
 } from 'lucide-react';
 import { ServiceSelector } from './components/ServiceSelector';
@@ -19,6 +19,7 @@ import RequirePhoneNumber from './components/Requirephonenumber';
 import { SubscribePage } from './components/Subscribepage';
 import { AccountTypeSelect } from './components/AccountTypeSelect';
 import { ChangePasswordModal } from './components/ChangePasswordModal';
+import { BarberRevenueView } from './components/BarberRevenueView';
 import { supabase } from './lib/supabase';
 import { BARBER_PRICE_TEXT } from './lib/plans';
 import type { AuthUser } from './components/Clientapp';
@@ -36,7 +37,7 @@ interface AppProps {
 }
 
 function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps) {
-  // ✅ Détection de /admin dès l'initialisation pour éviter tout flash de la page publique
+  // ✅ Détection de /admin dès l'initialisation
   const isAdminUrl = useMemo(() => {
     const p = window.location.pathname;
     return p === '/admin' || p.startsWith('/admin/');
@@ -59,64 +60,38 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
   const [showRenewPage, setShowRenewPage] = useState(false);
   const [redirectToPage, setRedirectToPage] = useState<Page | null>(null);
 
-  // ✅ showPublicHome démarre à false si on est sur /admin
   const [showPublicHome, setShowPublicHome] = useState(!isAdminUrl);
   const [bookingSlug, setBookingSlug] = useState<string | null>(null);
   const [ticketNumber, setTicketNumber] = useState<string | null>(null);
   const [showChangePassword, setShowChangePassword] = useState(false);
 
-  // ✅ Session : état de restauration pour éviter les flashs de déconnexion
   const [sessionRestored, setSessionRestored] = useState(false);
 
-  // ✅ Restauration de session au démarrage (localStorage → Supabase)
-  //    Garantit que l'utilisateur reste connecté après un rechargement
-  //    ou une mise à jour de code.
+  // ✅ Restauration de session au démarrage (getSession ne lève PAS d'erreur si vide)
   useEffect(() => {
     let cancelled = false;
-
     (async () => {
       try {
-        // getSession() lit la session depuis localStorage (pas de réseau)
-        // → instantané, pas de flash
-        const { data: { session } } = await supabase.auth.getSession();
-
+        const { data } = await supabase.auth.getSession();
         if (cancelled) return;
 
-        if (session?.user) {
-          // Session valide trouvée → on rafraîchit en arrière-plan
-          // (autoRefreshToken s'en charge, mais on force une vérification)
-          supabase.auth.getUser().catch(() => {
-            // Si le token est expiré, on laisse autoRefreshToken gérer
-          });
+        if (data?.session?.user) {
+          // Rafraîchir en arrière-plan SANS bloquer (ignore AuthSessionMissingError)
+          supabase.auth.getUser().catch(() => {});
         }
-
-        setSessionRestored(true);
       } catch (err) {
-        console.error('[APP] Erreur restauration session:', err);
+        console.warn('[APP] Restauration session ignorée:', err);
+      } finally {
         if (!cancelled) setSessionRestored(true);
       }
     })();
-
     return () => { cancelled = true; };
   }, []);
 
-  // ✅ Écouter les changements de session (login, logout, refresh token)
-  //    Synchronise l'état dans toute l'app sans rechargement.
   useEffect(() => {
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      (event, session) => {
-        console.log('[APP] Auth event:', event, session?.user?.id || 'no user');
-
-        if (event === 'SIGNED_OUT') {
-          // Déconnexion volontaire → on laisse le parent gérer
-          // (onLogout est appelé par le bouton, pas ici)
-        } else if (event === 'TOKEN_REFRESHED' || event === 'SIGNED_IN') {
-          // Session rafraîchie ou nouvelle connexion → rien à faire,
-          // le parent (ClientApp) met à jour authUser via son propre listener
-        }
-      }
-    );
-
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      console.log('[APP] Auth event:', event, session?.user?.id || 'no user');
+    });
     return () => subscription.unsubscribe();
   }, []);
 
@@ -127,7 +102,6 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
     if (match) setTicketNumber(match[1]);
   }, []);
 
-  // Tick toutes les minutes
   const [, setTick] = useState(0);
   useEffect(() => {
     const interval = setInterval(() => setTick(t => t + 1), 60000);
@@ -221,7 +195,7 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
     checkActiveBanner();
   }, []);
 
-  // Chargement profil (role + account_type)
+  // ✅ Chargement profil (role + account_type) — robuste face à AuthSessionMissingError
   useEffect(() => {
     let cancelled = false;
     setCheckingAdmin(true);
@@ -236,17 +210,39 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
 
     const loadUserProfile = async () => {
       try {
-        const { data: authData, error: authError } = await supabase.auth.getUser();
-        if (authError) throw authError;
-        if (!authData.user || authData.user.id !== authUser.id) throw new Error('Session changée');
+        // ✅ On lit d'abord la session (pas d'erreur si vide, contrairement à getUser)
+        const { data: sessionData } = await supabase.auth.getSession();
+        if (!sessionData?.session?.user) {
+          if (!cancelled) {
+            console.warn('[APP] Pas de session Supabase active pour charger le profil');
+            setIsAdmin(false);
+            setAccountType(null);
+            setCheckingAdmin(false);
+          }
+          return;
+        }
+
+        const authUid = sessionData.session.user.id;
+        if (authUid !== authUser.id) {
+          if (!cancelled) {
+            console.warn('[APP] Session différente de authUser, on ignore');
+            setCheckingAdmin(false);
+          }
+          return;
+        }
 
         const { data, error } = await supabase
           .from('profiles_v3')
           .select('role, account_type, account_type_confirmed')
-          .eq('id', authUser.id)
+          .eq('id', authUid)
           .maybeSingle();
-        if (error) throw error;
+
         if (cancelled) return;
+
+        if (error) {
+          // On log mais on ne bloque pas l'app
+          console.error('[APP] Erreur lecture profil:', error);
+        }
 
         const savedType = data?.account_type;
         const typeConfirmed = data?.account_type_confirmed === true;
@@ -257,23 +253,42 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
         setIsAdmin(adminFlag);
         setAccountType(validType);
 
-        // ✅ Si on est sur /admin et admin → forcer la page admin
-        if (isAdminUrl && adminFlag && validType !== 'barber') {
-          setShowPublicHome(false);
-          setBookingSlug(null);
-          setCurrentPage('admin');
-        }
-
         console.log('[APP] PROFIL SUPABASE :', {
-          userId: authUser.id,
+          userId: authUid,
           accountType: validType ?? 'NON DÉFINI',
           confirmed: typeConfirmed,
           isAdmin: adminFlag,
           isAdminUrl,
         });
-      } catch (error) {
+
+        // ✅ Si on est sur /admin :
+        //    - si admin ou salon → afficher AdminPanel
+        //    - si barber → renvoyer vers home
+        if (isAdminUrl) {
+          if (validType === 'barber') {
+            setShowPublicHome(false);
+            setCurrentPage('home');
+          } else if (adminFlag || validType === 'salon') {
+            setShowPublicHome(false);
+            setBookingSlug(null);
+            setCurrentPage('admin');
+          } else {
+            // Ni admin ni salon → on renvoie sur le public
+            setShowPublicHome(true);
+            setCurrentPage('home');
+          }
+        }
+      } catch (error: any) {
         if (cancelled) return;
-        console.error('[APP] Erreur chargement profil :', error);
+        // ✅ On ignore silencieusement AuthSessionMissingError (cas normal si déconnecté)
+        if (
+          error?.name === 'AuthSessionMissingError' ||
+          error?.message?.includes('Auth session missing')
+        ) {
+          console.warn('[APP] Session absente lors du chargement du profil (normal si déconnecté)');
+        } else {
+          console.error('[APP] Erreur chargement profil:', error);
+        }
         setIsAdmin(false);
         setAccountType(null);
         setAccountTypeError('Impossible de vérifier votre profil. Réessayez.');
@@ -314,7 +329,7 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
     }
   };
 
-  // ✅ Authentification : si /admin, on NE bascule PAS sur 'home'
+  // ✅ Authentification : si /admin, on force la page admin (et pas home)
   useEffect(() => {
     if (isAuthenticated && authUser) {
       setShowPublicHome(false);
@@ -444,7 +459,7 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
     );
   }
 
-  // ✅ Si on est sur /admin et non connecté → écran de chargement
+  // ✅ /admin sans session → spinner (on ne bascule PAS sur le public)
   if (isAdminUrl && !authUser) {
     return (
       <div className="min-h-[100dvh] bg-zinc-950 flex items-center justify-center">
@@ -466,8 +481,6 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
     );
   }
 
-  // ✅ Attendre la restauration de session avant d'afficher le spinner
-  //    (évite un flash de déconnexion pendant la restauration)
   if (!sessionRestored || checkingAdmin || !authUser) {
     return (
       <div className="min-h-[100dvh] bg-zinc-950 flex items-center justify-center">
@@ -487,6 +500,13 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
         onLogout={onLogout}
       />
     );
+  }
+
+  // ✅ Garde-fou : /admin accessible uniquement aux salons/admins
+  if (isAdminUrl && isBarber) {
+    window.history.replaceState({}, '', '/');
+    setShowPublicHome(false);
+    setCurrentPage('home');
   }
 
   return (
@@ -541,13 +561,25 @@ function App({ authUser, onLogout, isAuthenticated, onNavigateToAuth }: AppProps
 
           {currentPage === 'home' && (
             <div className="space-y-8">
-              <SalonProfile userId={authUser.id} />
-              <PromoBanner />
-              {!checkingBanner && !hasActiveBanner && (
-                <ReferralProgram userId={authUser.id} userName={authUser.fullName || authUser.email} />
+              {/* ✅ Espace Barber : affiche ses revenus/commissions en haut */}
+              {isBarber ? (
+                <>
+                  <BarberRevenueView
+                    barberProfileId={authUser.id}
+                    showToast={(msg) => console.log('[barber]', msg)}
+                  />
+                </>
+              ) : (
+                <>
+                  <SalonProfile userId={authUser.id} />
+                  <PromoBanner />
+                  {!checkingBanner && !hasActiveBanner && (
+                    <ReferralProgram userId={authUser.id} userName={authUser.fullName || authUser.email} />
+                  )}
+                  <ServiceSelector userId={authUser.id} salonName={salonName} authUser={authUser} onConfirm={handleServiceConfirm} />
+                  <TransactionHistory userId={authUser.id} refreshTrigger={refreshTrigger} />
+                </>
               )}
-              <ServiceSelector userId={authUser.id} salonName={salonName} authUser={authUser} onConfirm={handleServiceConfirm} />
-              <TransactionHistory userId={authUser.id} refreshTrigger={refreshTrigger} />
             </div>
           )}
           {currentPage === 'bookings' && <BookingSettingsPage userId={authUser.id} />}

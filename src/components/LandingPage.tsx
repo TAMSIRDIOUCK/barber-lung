@@ -1,6 +1,11 @@
 // src/components/LandingPage.tsx
-import { useState, useEffect } from 'react';
-import { Scissors, TrendingUp, DollarSign, Users, Shield, Printer, Check, ChevronDown, Download, Smartphone, Apple, Chrome, Zap, Share, Plus, X, LogIn, UserPlus, User } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import {
+  Scissors, TrendingUp, DollarSign, Users, Printer, Check, ChevronDown,
+  Download, Smartphone, Apple, Chrome, X, ArrowRight, CalendarCheck,
+  BarChart3, Store, Sparkles, Zap,
+} from 'lucide-react';
+import { BarberChair3D } from './Authpage';
 
 interface LandingPageProps {
   onGetStarted: () => void;
@@ -8,509 +13,268 @@ interface LandingPageProps {
   initialScreen?: 'login' | 'register' | null;
 }
 
-// Détecte iOS mobile uniquement
 function isIOS() {
-  return /iphone|ipad|ipod/i.test(navigator.userAgent) &&
-    navigator.maxTouchPoints > 1;
+  return /iphone|ipad|ipod/i.test(navigator.userAgent) && navigator.maxTouchPoints > 1;
 }
-
-// Détecte Mac desktop (Chrome/Edge, pas iOS)
 function isMacDesktop() {
-  return /Macintosh|MacIntel/i.test(navigator.userAgent) &&
-    navigator.maxTouchPoints === 0;
+  return /Macintosh|MacIntel/i.test(navigator.userAgent) && navigator.maxTouchPoints === 0;
 }
-
-// Détecte si déjà en mode standalone (installé)
-function isInStandaloneMode() {
+function isStandalone() {
   return window.matchMedia('(display-mode: standalone)').matches ||
     (window.navigator as any).standalone === true;
 }
 
-// Modale iOS Safari
-function IOSInstallModal({ onClose }: { onClose: () => void }) {
-  return (
-    <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center bg-black/70 backdrop-blur-sm px-4 pb-4 sm:pb-0" onClick={onClose}>
-      <div className="bg-zinc-900 border border-zinc-700 rounded-3xl w-full max-w-sm overflow-hidden shadow-2xl" onClick={e => e.stopPropagation()}>
-        <div className="flex items-center justify-between px-5 pt-5 pb-4 border-b border-zinc-800">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 bg-white rounded-xl flex items-center justify-center"><Scissors className="w-5 h-5 text-black" /></div>
-            <div><p className="font-bold text-white text-sm">Installer La Coupe</p><p className="text-zinc-500 text-xs">iOS — Safari</p></div>
-          </div>
-          <button onClick={onClose} className="w-8 h-8 bg-zinc-800 rounded-full flex items-center justify-center"><X className="w-4 h-4 text-zinc-400" /></button>
-        </div>
-        <div className="px-5 py-5 space-y-3">
-          {[
-            { color: 'blue', num: '1', title: 'Appuyez sur "Partager"', desc: <> En bas de Safari, l'icône <span className="inline-flex items-center gap-1 bg-zinc-800 rounded px-1.5 py-0.5"><Share className="w-3 h-3 text-blue-400" /><span className="text-blue-400 text-[10px] font-bold">Partager</span></span></> },
-            { color: 'green', num: '2', title: '"Sur l\'écran d\'accueil"', desc: <> Faites défiler et appuyez sur <span className="inline-flex items-center gap-1 bg-zinc-800 rounded px-1.5 py-0.5"><Plus className="w-3 h-3 text-zinc-300" /><span className="text-zinc-300 text-[10px] font-bold">Sur l'écran d'accueil</span></span></> },
-            { color: 'yellow', num: '3', title: 'Appuyez sur "Ajouter"', desc: "Confirmez en haut à droite. L'icône apparaît sur votre écran d'accueil !" },
-          ].map((s, i, arr) => (
-            <div key={i}>
-              <div className="flex items-start gap-4">
-                <div className={`w-8 h-8 rounded-full bg-${s.color}-500/20 border border-${s.color}-500/40 flex items-center justify-center shrink-0 mt-0.5`}>
-                  <span className={`text-${s.color}-400 font-bold text-sm`}>{s.num}</span>
-                </div>
-                <div><p className="text-white text-sm font-semibold mb-1">{s.title}</p><p className="text-zinc-400 text-xs leading-relaxed">{s.desc}</p></div>
-              </div>
-              {i < arr.length - 1 && <div className="pl-4 text-zinc-700 text-lg mt-2">↓</div>}
-            </div>
-          ))}
-        </div>
-        <div className="px-5 pb-5">
-          <div className="bg-zinc-800/60 rounded-2xl p-3 text-center">
-            <p className="text-zinc-400 text-xs">📱 Fonctionne uniquement sur <strong className="text-white">Safari</strong></p>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
+function InstallGuide({ platform, onClose }: { platform: 'ios' | 'mac'; onClose: () => void }) {
+  const steps = platform === 'ios'
+    ? [
+        ['Partager', 'Dans Safari, touchez l’icône de partage en bas de l’écran.'],
+        ['Sur l’écran d’accueil', 'Faites défiler les options puis choisissez « Sur l’écran d’accueil ».'],
+        ['Ajouter', 'Confirmez : LE COUPE apparaîtra sur votre écran d’accueil.'],
+      ]
+    : [
+        ['Ouvrir le menu', 'Dans Chrome ou Edge, ouvrez le menu en haut à droite.'],
+        ['Installer LE COUPE', 'Choisissez « Installer LE COUPE » ou « Installer la page comme application » si proposé.'],
+        ['Confirmer', 'L’application s’ouvrira ensuite dans sa propre fenêtre.'],
+      ];
 
-// Modale Mac Chrome / Edge
-function MacChromeInstallModal({ onClose }: { onClose: () => void }) {
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 backdrop-blur-sm px-4" onClick={onClose}>
-      <div className="bg-zinc-900 border border-zinc-700 rounded-3xl w-full max-w-sm overflow-hidden shadow-2xl" onClick={e => e.stopPropagation()}>
-        <div className="flex items-center justify-between px-5 pt-5 pb-4 border-b border-zinc-800">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 bg-white rounded-xl flex items-center justify-center"><Scissors className="w-5 h-5 text-black" /></div>
-            <div><p className="font-bold text-white text-sm">Installer La Coupe</p><p className="text-zinc-500 text-xs">Mac — Chrome / Edge</p></div>
+    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/80 px-4 backdrop-blur-sm" onClick={onClose}>
+      <div className="w-full max-w-md overflow-hidden rounded-3xl border border-white/10 bg-zinc-900 shadow-2xl" onClick={e => e.stopPropagation()}>
+        <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">
+          <div>
+            <p className="font-bold text-white">Installer LE COUPE</p>
+            <p className="text-xs text-zinc-500">{platform === 'ios' ? 'iPhone / iPad · Safari' : 'Mac · Chrome / Edge'}</p>
           </div>
-          <button onClick={onClose} className="w-8 h-8 bg-zinc-800 rounded-full flex items-center justify-center"><X className="w-4 h-4 text-zinc-400" /></button>
+          <button onClick={onClose} className="rounded-full bg-white/10 p-2 text-zinc-300"><X className="h-4 w-4" /></button>
         </div>
-        <div className="px-5 py-5 space-y-3">
-          {[
-            { color: 'blue', num: '1', title: 'Icône d\'installation dans Chrome', desc: <> Dans la barre d'adresse à droite, cliquez sur l'icône <span className="inline-flex items-center gap-1 bg-zinc-800 rounded px-1.5 py-0.5"><Download className="w-3 h-3 text-blue-400" /><span className="text-blue-400 text-[10px] font-bold">Installer</span></span> (si absente, voir note ci-dessous)</> },
-            { color: 'green', num: '2', title: 'Cliquez sur "Installer"', desc: "Une fenêtre de confirmation apparaît. Cliquez sur \"Installer\" pour confirmer." },
-            { color: 'yellow', num: '3', title: 'L\'app s\'ouvre dans sa propre fenêtre', desc: "La Coupe est maintenant dans votre Dock et Launchpad comme une vraie app Mac !" },
-          ].map((s, i, arr) => (
-            <div key={i}>
-              <div className="flex items-start gap-4">
-                <div className={`w-8 h-8 rounded-full bg-${s.color}-500/20 border border-${s.color}-500/40 flex items-center justify-center shrink-0 mt-0.5`}>
-                  <span className={`text-${s.color}-400 font-bold text-sm`}>{s.num}</span>
-                </div>
-                <div><p className="text-white text-sm font-semibold mb-1">{s.title}</p><p className="text-zinc-400 text-xs leading-relaxed">{s.desc}</p></div>
-              </div>
-              {i < arr.length - 1 && <div className="pl-4 text-zinc-700 text-lg mt-2">↓</div>}
+        <div className="space-y-5 p-5">
+          {steps.map(([title, detail], i) => (
+            <div key={title} className="flex gap-4">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-yellow-300 font-black text-black">{i + 1}</span>
+              <div><p className="text-sm font-bold text-white">{title}</p><p className="mt-1 text-sm leading-6 text-zinc-400">{detail}</p></div>
             </div>
           ))}
         </div>
-        <div className="px-5 pb-5 space-y-2">
-          <div className="bg-zinc-800/60 rounded-2xl p-3 text-center">
-            <p className="text-zinc-400 text-xs">💻 Chrome & Edge sur Mac uniquement</p>
-          </div>
-          <div className="bg-yellow-500/10 border border-yellow-500/20 rounded-2xl p-3">
-            <p className="text-yellow-400 text-[10px] leading-relaxed">⚠️ Si l'icône n'apparaît pas dans Chrome : le site doit avoir un <strong>manifest.json</strong> et un <strong>service worker</strong> actifs. Vérifiez la config PWA de votre app.</p>
-          </div>
-        </div>
+        <p className="border-t border-white/10 px-5 py-4 text-xs text-zinc-500">L’installation ajoute un raccourci sur votre appareil. Vous pouvez aussi utiliser LE COUPE depuis votre navigateur.</p>
       </div>
     </div>
   );
 }
 
 export function LandingPage({ onGetStarted, onBack, initialScreen }: LandingPageProps) {
-  const [faqOpen, setFaqOpen] = useState<number | null>(null);
+  const [faqOpen, setFaqOpen] = useState<number | null>(0);
   const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
-  const [isInstallable, setIsInstallable] = useState(false);
-  const [isInstalled, setIsInstalled] = useState(false);
-  const [showInstallSuccess, setShowInstallSuccess] = useState(false);
-  const [showIOSModal, setShowIOSModal] = useState(false);
-  const [showMacModal, setShowMacModal] = useState(false);
-  const [deviceIsIOS, setDeviceIsIOS] = useState(false);
-  const [deviceIsMac, setDeviceIsMac] = useState(false);
+  const [installable, setInstallable] = useState(false);
+  const [installed, setInstalled] = useState(false);
+  const [guide, setGuide] = useState<'ios' | 'mac' | null>(null);
+  const [isIOSDevice, setIsIOSDevice] = useState(false);
+  const [isMacDevice, setIsMacDevice] = useState(false);
   const [showAuthButtons, setShowAuthButtons] = useState(false);
 
   useEffect(() => {
-    const ios = isIOS();
-    const mac = isMacDesktop();
-    setDeviceIsIOS(ios);
-    setDeviceIsMac(mac);
+    setIsIOSDevice(isIOS());
+    setIsMacDevice(isMacDesktop());
+    setShowAuthButtons(!!initialScreen);
+    setInstalled(isStandalone());
 
-    if (initialScreen) {
-      setShowAuthButtons(true);
-    }
-
-    if (isInStandaloneMode()) {
-      setIsInstalled(true);
-    }
-
-    if (!ios) {
-      const handleBeforeInstallPrompt = (e: Event) => {
-        e.preventDefault();
-        setDeferredPrompt(e);
-        setIsInstallable(true);
-      };
-      window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
-      window.addEventListener('appinstalled', () => {
-        setIsInstalled(true);
-        setIsInstallable(false);
-        setShowInstallSuccess(true);
-        setTimeout(() => setShowInstallSuccess(false), 3000);
-      });
-      return () => window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
-    }
+    const beforeInstall = (event: Event) => {
+      event.preventDefault();
+      setDeferredPrompt(event);
+      setInstallable(true);
+    };
+    const appInstalled = () => {
+      setInstalled(true);
+      setInstallable(false);
+    };
+    window.addEventListener('beforeinstallprompt', beforeInstall);
+    window.addEventListener('appinstalled', appInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', beforeInstall);
+      window.removeEventListener('appinstalled', appInstalled);
+    };
   }, [initialScreen]);
 
-  const handleInstallClick = async () => {
-    if (deviceIsIOS) {
-      setShowIOSModal(true);
+  const handleInstall = async () => {
+    if (isIOSDevice) return setGuide('ios');
+    if (deferredPrompt) {
+      await deferredPrompt.prompt();
+      const choice = await deferredPrompt.userChoice;
+      if (choice?.outcome === 'accepted') setInstalled(true);
+      setDeferredPrompt(null);
+      setInstallable(false);
       return;
     }
-    if (deferredPrompt) {
-      deferredPrompt.prompt();
-      const { outcome } = await deferredPrompt.userChoice;
-      if (outcome === 'accepted') console.log('Installation acceptée');
-      setDeferredPrompt(null);
-      setIsInstallable(false);
-    } else if (deviceIsMac) {
-      setShowMacModal(true);
-    }
+    if (isMacDevice) return setGuide('mac');
+    document.getElementById('installation')?.scrollIntoView({ behavior: 'smooth' });
   };
 
-  const showInstallButton = true;
-
   const features = [
-    { icon: Scissors, title: 'Gestion des services', desc: 'Catalogue personnalisable de coupes, teintures et soins. Ajout rapide en temps réel.' },
-    { icon: TrendingUp, title: 'Suivi des revenus', desc: 'Revenus par jour, semaine, mois ou année. Courbes et stats par coiffeur.' },
-    { icon: Printer, title: "Tickets d'impression", desc: 'Générez et imprimez des tickets pour chaque transaction.' },
-    { icon: Users, title: 'Équipe coiffeurs', desc: 'Profils photo, statistiques individuelles et performance par membre.' },
-    { icon: DollarSign, title: 'Gestion des dépenses', desc: 'Revenue net calculé automatiquement. Vue comptable claire.' },
-    { icon: Shield, title: 'Données sécurisées', desc: 'Chaque salon a son espace isolé. Vos données sont privées.' },
+    { Icon: Scissors, title: 'Services et encaissements', text: 'Enregistrez rapidement les coupes, teintures et soins.' },
+    { Icon: CalendarCheck, title: 'Réservations', text: 'Organisez les rendez-vous et facilitez les réservations des clients.' },
+    { Icon: BarChart3, title: 'Suivi des revenus', text: 'Consultez vos résultats par jour, semaine, mois ou année.' },
+    { Icon: DollarSign, title: 'Dépenses et bénéfices', text: 'Suivez les dépenses et comprenez ce que votre activité rapporte.' },
+    { Icon: Users, title: 'Gestion de l’équipe', text: 'Retrouvez les profils et les performances de vos coiffeurs.' },
+    { Icon: Printer, title: 'Tickets et historique', text: 'Gardez une trace des opérations et imprimez les tickets.' },
   ];
 
   const faqs = [
-    { q: 'Puis-je annuler à tout moment ?', r: 'Oui, vous pouvez annuler votre abonnement à tout moment depuis votre espace client.' },
-    { q: 'Mes données sont-elles sécurisées ?', r: 'Absolument. Chaque salon a son propre espace isolé. Vos données sont chiffrées et inaccessibles aux autres utilisateurs.' },
-    { q: "Puis-je utiliser l'app sur mobile ?", r: "Oui, l'application est entièrement responsive et optimisée pour mobile. Sur Android, appuyez sur le bouton vert pour l'installer en 1 clic. Sur iOS, suivez le guide qui s'affiche." },
-    { q: 'Comment payer mon abonnement ?', r: 'Nous acceptons Wave et Orange Money pour votre confort au Sénégal.' },
+    ['À qui s’adresse LE COUPE ?', 'LE COUPE accompagne les salons de coiffure et les barbers indépendants qui souhaitent mieux organiser leur activité.'],
+    ['Puis-je utiliser LE COUPE sur téléphone ?', 'Oui. Le site est adapté aux téléphones, tablettes et ordinateurs. Vous pouvez aussi l’installer comme application lorsque votre navigateur le permet.'],
+    ['Quelle est la différence entre Barber et Salon ?', 'Le profil Barber donne accès à l’accueil et aux réservations. Le profil Salon donne accès aux outils complets de gestion, selon son abonnement.'],
+    ['Comment payer mon abonnement ?', 'Les moyens de paiement proposés comprennent Wave et Orange Money au Sénégal.'],
+    ['Mes informations sont-elles privées ?', 'Les espaces et les données des utilisateurs sont protégés par les règles de sécurité de la plateforme.'],
+    ['Puis-je arrêter mon abonnement ?', 'Vous pouvez demander l’arrêt ou le non-renouvellement de votre abonnement selon les conditions de votre offre.'],
   ];
 
   return (
-    <div className="min-h-screen bg-zinc-950 text-white">
+    <div className="min-h-screen overflow-hidden bg-[#080809] text-white selection:bg-yellow-300 selection:text-black">
+      {guide && <InstallGuide platform={guide} onClose={() => setGuide(null)} />}
 
-      {showIOSModal && <IOSInstallModal onClose={() => setShowIOSModal(false)} />}
-      {showMacModal && <MacChromeInstallModal onClose={() => setShowMacModal(false)} />}
-
-      {showInstallSuccess && (
-        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-50 animate-in fade-in slide-in-from-top-2 duration-300">
-          <div className="bg-green-600 text-white px-6 py-3 rounded-full shadow-lg flex items-center gap-2">
-            <Check className="w-5 h-5" />
-            <span className="text-sm font-medium">✅ Application installée avec succès !</span>
-          </div>
-        </div>
-      )}
-
-      {/* ── NAV ── */}
-      <nav className="fixed top-0 left-0 right-0 z-50 bg-black/80 backdrop-blur-xl border-b border-zinc-800">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 sm:h-16 flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="w-8 h-8 bg-white rounded-lg flex items-center justify-center">
-              <Scissors className="w-4 h-4 text-black" />
-            </div>
-            <span className="font-bold tracking-widest text-xs sm:text-sm uppercase">La Coupe</span>
+      <nav className="fixed inset-x-0 top-0 z-50 border-b border-white/10 bg-black/75 backdrop-blur-xl">
+        <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6">
+          <a href="#accueil" className="flex items-center gap-3">
+            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-white text-black"><Scissors className="h-5 w-5" /></span>
+            <span className="text-sm font-black tracking-[0.22em]">LE COUPE</span>
+          </a>
+          <div className="hidden items-center gap-7 text-sm text-zinc-400 md:flex">
+            <a href="#fonctionnalites" className="hover:text-white">Fonctionnalités</a>
+            <a href="#offres" className="hover:text-white">Offres</a>
+            <a href="#faq" className="hover:text-white">Questions</a>
           </div>
           <div className="flex items-center gap-3">
-            {onBack && (
-              <button
-                onClick={onBack}
-                className="text-zinc-400 hover:text-white text-sm font-medium transition flex items-center gap-1.5"
-              >
-                ← Retour
-              </button>
-            )}
-
-            {!showAuthButtons && (
-              <button
-                onClick={onGetStarted}
-                className="bg-white text-black font-bold text-xs sm:text-sm px-4 sm:px-6 py-2 sm:py-2.5 rounded-full hover:bg-zinc-200 transition"
-              >
-                Commencer →
-              </button>
-            )}
+            {onBack && <button onClick={onBack} className="text-sm text-zinc-400 hover:text-white">← Retour</button>}
+            {!showAuthButtons && <button onClick={onGetStarted} className="rounded-full bg-white px-5 py-2.5 text-xs font-extrabold text-black hover:bg-yellow-200 sm:text-sm">Connexion <ArrowRight className="ml-1 inline h-4 w-4" /></button>}
           </div>
         </div>
       </nav>
 
-      {/* ── HERO ── */}
-      <section className="pt-28 sm:pt-36 pb-16 sm:pb-24 px-4 text-center relative overflow-hidden">
-        <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[500px] h-[500px] bg-yellow-500/5 rounded-full blur-3xl pointer-events-none" />
-
-        <div className="relative z-10 max-w-3xl mx-auto">
-          <div className="inline-flex items-center gap-2 bg-yellow-500/10 border border-yellow-500/20 text-yellow-400 text-xs font-medium px-4 py-1.5 rounded-full mb-8">
-            <span className="w-1.5 h-1.5 bg-yellow-400 rounded-full animate-pulse" />
-            Disponible maintenant — Dakar, Sénégal
-          </div>
-
-          <h1 className="text-4xl sm:text-6xl lg:text-7xl font-black tracking-tighter leading-none mb-6">
-            Gérez votre<br />
-            <span className="text-yellow-400">salon</span><br />
-            simplement.
-          </h1>
-
-          <p className="text-zinc-400 text-base sm:text-lg max-w-md mx-auto mb-10 leading-relaxed font-light">
-            Le système de gestion tout-en-un pour les salons de coiffure professionnels.
-          </p>
-
-          <div className="flex flex-col sm:flex-row gap-3 justify-center items-center">
-            {showInstallButton && (
-              <button
-                onClick={handleInstallClick}
-                className="group relative overflow-hidden w-full sm:w-auto bg-gradient-to-r from-green-600 to-green-500 text-white font-bold px-8 py-4 rounded-2xl text-base shadow-xl hover:shadow-green-500/20 hover:shadow-2xl transition-all duration-300 hover:-translate-y-1"
-              >
-                <div className="absolute inset-0 w-0 bg-white/20 transition-all duration-300 ease-out group-hover:w-full" />
-                <span className="relative flex items-center justify-center gap-3">
-                  <Zap className="w-5 h-5" />
-                  Télécharger l'application
-                  <Download className="w-5 h-5" />
-                </span>
+      <main id="accueil">
+        <section className="relative mx-auto grid min-h-[720px] max-w-7xl items-center gap-5 px-4 pb-14 pt-24 sm:px-6 lg:grid-cols-2 lg:pt-28">
+          <div className="pointer-events-none absolute -left-40 top-24 h-96 w-96 rounded-full bg-yellow-400/10 blur-[120px]" />
+          <div className="relative z-10 py-10 text-center lg:text-left">
+            <div className="mb-7 inline-flex items-center gap-2 rounded-full border border-yellow-300/20 bg-yellow-300/10 px-4 py-2 text-xs font-semibold text-yellow-200">
+              <span className="h-2 w-2 animate-pulse rounded-full bg-yellow-300" /> La gestion pensée pour les barbers et salons
+            </div>
+            <h1 className="mx-auto max-w-3xl text-5xl font-black leading-[0.98] tracking-[-0.055em] sm:text-6xl lg:mx-0 lg:text-7xl">
+              Votre salon.<br /><span className="text-yellow-300">Mieux organisé.</span><br />Plus de visibilité.
+            </h1>
+            <p className="mx-auto mt-7 max-w-xl text-base leading-8 text-zinc-400 sm:text-lg lg:mx-0">
+              Gérez vos services, vos réservations et vos résultats depuis un seul espace simple à utiliser, sur téléphone ou ordinateur.
+            </p>
+            <div className="mt-9 flex flex-col justify-center gap-3 sm:flex-row lg:justify-start">
+              <button onClick={onGetStarted} className="rounded-2xl bg-yellow-300 px-7 py-4 text-sm font-black text-black shadow-lg shadow-yellow-300/10 transition hover:-translate-y-1 hover:bg-yellow-200">
+                Commencer gratuitement <ArrowRight className="ml-2 inline h-4 w-4" />
               </button>
-            )}
-
-            {isInstalled && (
-              <div className="w-full sm:w-auto bg-green-500/10 border border-green-500/30 rounded-2xl px-8 py-4 flex items-center justify-center gap-2">
-                <Check className="w-5 h-5 text-green-400" />
-                <span className="text-green-400 font-semibold text-base">Application installée ✓</span>
-              </div>
-            )}
-
-            <button
-              onClick={onGetStarted}
-              className="w-full sm:w-auto bg-white text-black font-bold px-8 py-4 rounded-2xl text-base hover:bg-zinc-200 transition hover:-translate-y-0.5"
-            >
-              Commencer gratuitement
-            </button>
-          </div>
-
-          <div className="flex items-center justify-center gap-3 mt-8">
-            <span className="text-zinc-600 text-xs">Compatible :</span>
-            <div className="flex items-center gap-2">
-              <div className="flex items-center gap-1.5 bg-green-500/10 px-2.5 py-1 rounded-full">
-                <Smartphone className="w-3 h-3 text-green-400" />
-                <span className="text-green-400 text-[10px]">Android</span>
-              </div>
-              <div className="flex items-center gap-1.5 bg-green-500/10 px-2.5 py-1 rounded-full">
-                <Apple className="w-3 h-3 text-green-400" />
-                <span className="text-green-400 text-[10px]">iOS</span>
-              </div>
-              <div className="flex items-center gap-1.5 bg-green-500/10 px-2.5 py-1 rounded-full">
-                <Chrome className="w-3 h-3 text-green-400" />
-                <span className="text-green-400 text-[10px]">PWA</span>
-              </div>
+              <a href="#fonctionnalites" className="rounded-2xl border border-white/15 bg-white/5 px-7 py-4 text-sm font-bold hover:bg-white/10">Découvrir la plateforme</a>
+            </div>
+            <div className="mt-9 flex flex-wrap justify-center gap-5 text-xs text-zinc-500 lg:justify-start">
+              <span><Check className="mr-1 inline h-4 w-4 text-yellow-300" /> Mobile et ordinateur</span>
+              <span><Check className="mr-1 inline h-4 w-4 text-yellow-300" /> Interface simple</span>
+              <span><Check className="mr-1 inline h-4 w-4 text-yellow-300" /> Sénégal</span>
             </div>
           </div>
-        </div>
 
-        {/* Phone mockup */}
-        <div className="relative z-10 mt-16 flex justify-center">
-          <div className="relative">
-            <div className="absolute bottom-0 left-1/2 -translate-x-1/2 w-64 h-16 bg-yellow-500/10 blur-2xl rounded-full" />
-            <div className="w-[240px] sm:w-[280px] h-[480px] sm:h-[560px] bg-zinc-900 rounded-[40px] border border-zinc-700 relative overflow-hidden shadow-2xl">
-              <div className="absolute top-4 left-1/2 -translate-x-1/2 w-20 h-5 bg-black rounded-full z-10" />
-              <div className="h-full flex flex-col bg-zinc-950">
-                <div className="bg-black px-4 pt-12 pb-3 border-b border-zinc-800 flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <div className="w-6 h-6 bg-white rounded-lg flex items-center justify-center">
-                      <Scissors className="w-3 h-3 text-black" />
-                    </div>
-                    <span className="text-white font-bold text-[10px] tracking-widest uppercase">La Coupe</span>
-                  </div>
-                  <div className="flex items-center gap-1 bg-zinc-900 border border-zinc-700 rounded-lg px-2 py-1">
-                    <span className="text-yellow-400 text-[8px]">★</span>
-                    <span className="text-white text-[8px] font-bold">Mensuel</span>
-                  </div>
-                </div>
-                <div className="flex-1 p-3">
-                  <p className="text-white text-[10px] font-bold text-center mb-3">Sélectionnez un Service</p>
-                  <div className="grid grid-cols-2 gap-2 mb-3">
-                    {['Coupe Adulte', 'Coupe Enfant', 'Teinture', 'Produits'].map((s, i) => (
-                      <div key={s} className={`rounded-2xl p-3 flex flex-col items-center gap-2 border ${i === 0 ? 'bg-white border-white' : 'bg-zinc-900 border-zinc-800'}`}>
-                        <div className={`w-7 h-7 rounded-lg flex items-center justify-center ${i === 0 ? 'bg-black' : 'bg-zinc-800'}`}>
-                          <Scissors className={`w-3.5 h-3.5 ${i === 0 ? 'text-white' : 'text-zinc-400'}`} />
-                        </div>
-                        <span className={`text-[8px] font-bold text-center ${i === 0 ? 'text-black' : 'text-white'}`}>{s}</span>
-                      </div>
-                    ))}
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-2.5">
-                      <p className="text-zinc-500 text-[7px] mb-1">Aujourd'hui</p>
-                      <p className="text-white font-bold text-xs">47 500 F</p>
-                    </div>
-                    <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-2.5">
-                      <p className="text-zinc-500 text-[7px] mb-1">Transactions</p>
-                      <p className="text-white font-bold text-xs">12</p>
-                    </div>
-                  </div>
-                </div>
-                <div className="bg-black border-t border-zinc-800 flex justify-around py-2 px-2">
-                  {[
-                    { Icon: Scissors, label: 'Services', active: true },
-                    { Icon: TrendingUp, label: 'Revenus', active: false },
-                    { Icon: DollarSign, label: 'Dépenses', active: false },
-                  ].map(({ Icon, label, active }) => (
-                    <div key={label} className="flex flex-col items-center gap-1">
-                      <div className={`p-1.5 rounded-lg ${active ? 'bg-white' : ''}`}>
-                        <Icon className={`w-3.5 h-3.5 ${active ? 'text-black' : 'text-zinc-600'}`} />
-                      </div>
-                      <span className={`text-[7px] font-medium ${active ? 'text-white' : 'text-zinc-600'}`}>{label}</span>
-                    </div>
-                  ))}
-                </div>
+          <div className="relative mx-auto w-full max-w-[580px]">
+            <div className="absolute inset-10 rounded-full bg-yellow-300/10 blur-[90px]" />
+            <div className="relative overflow-hidden rounded-[2rem] border border-white/10 bg-gradient-to-b from-zinc-900/80 to-black/40 shadow-[0_30px_100px_rgba(0,0,0,0.5)]">
+              <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">
+                <div><p className="text-[10px] font-bold uppercase tracking-[0.25em] text-zinc-500">LE COUPE</p><p className="mt-1 text-sm font-semibold">Le savoir-faire, avec une meilleure gestion.</p></div>
+                <span className="rounded-full border border-yellow-300/20 bg-yellow-300/10 px-3 py-1 text-[10px] font-bold text-yellow-200">360° 3D</span>
+              </div>
+              <BarberChair3D />
+              <div className="grid grid-cols-3 gap-2 border-t border-white/10 p-4">
+                <div className="rounded-xl bg-white/[0.04] p-3 text-center"><Scissors className="mx-auto h-4 w-4 text-yellow-300" /><p className="mt-2 text-[10px] text-zinc-300">Services</p></div>
+                <div className="rounded-xl bg-white/[0.04] p-3 text-center"><CalendarCheck className="mx-auto h-4 w-4 text-yellow-300" /><p className="mt-2 text-[10px] text-zinc-300">Réservations</p></div>
+                <div className="rounded-xl bg-white/[0.04] p-3 text-center"><TrendingUp className="mx-auto h-4 w-4 text-yellow-300" /><p className="mt-2 text-[10px] text-zinc-300">Résultats</p></div>
               </div>
             </div>
-          </div>
-        </div>
-      </section>
-
-      {/* ── FEATURES ── */}
-      <section className="py-16 sm:py-24 px-4">
-        <div className="max-w-5xl mx-auto">
-          <div className="text-center mb-12">
-            <p className="text-yellow-400 text-xs font-bold tracking-widest uppercase mb-3">Fonctionnalités</p>
-            <h2 className="text-3xl sm:text-4xl font-black tracking-tight">Tout ce dont vous avez besoin.</h2>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {features.map(({ icon: Icon, title, desc }) => (
-              <div key={title} className="bg-zinc-900 border border-zinc-800 rounded-2xl p-6 hover:border-zinc-600 transition hover:-translate-y-1">
-                <div className="w-10 h-10 bg-yellow-500/10 rounded-xl flex items-center justify-center mb-4">
-                  <Icon className="w-5 h-5 text-yellow-400" />
-                </div>
-                <h3 className="font-bold text-base mb-2">{title}</h3>
-                <p className="text-zinc-400 text-sm leading-relaxed font-light">{desc}</p>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* ── PLANS (MIS À JOUR AVEC BARBER) ── */}
-      <section className="py-16 sm:py-24 px-4" id="plans">
-        <div className="max-w-4xl mx-auto text-center">
-          <p className="text-yellow-400 text-xs font-bold tracking-widest uppercase mb-3">Tarifs</p>
-          <h2 className="text-3xl sm:text-4xl font-black tracking-tight mb-4">Des prix adaptés à votre profil.</h2>
-          <p className="text-zinc-400 text-sm mb-12">Que vous soyez un salon ou un barber indépendant.</p>
-          
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-            
-            {/* PLAN BARBER MENSUEL */}
-            <div className="bg-zinc-900 border border-zinc-800 rounded-3xl p-6 text-left relative flex flex-col">
-              <div className="absolute top-4 right-4 bg-purple-500/20 text-purple-400 text-[10px] font-bold px-2 py-1 rounded-full">BARBER</div>
-              <p className="text-zinc-400 text-xs font-bold tracking-widest uppercase mb-2">Barber Mensuel</p>
-              <p className="text-4xl font-black tracking-tight mb-1">2 000 <span className="text-xl text-zinc-500 font-normal">F</span></p>
-              <p className="text-zinc-500 text-sm mb-6">par mois</p>
-              <ul className="space-y-2.5 mb-8 flex-1">
-                {['Accès Accueil', 'Accès Réservations', 'Pas de Revenus/Dépenses', 'Support Wave & OM'].map(f => (
-                  <li key={f} className="flex items-center gap-2.5 text-sm text-zinc-300">
-                    <Check className="w-4 h-4 text-purple-400 shrink-0" /> {f}
-                  </li>
-                ))}
-              </ul>
-              <button onClick={onGetStarted} className="w-full bg-zinc-800 border border-zinc-700 text-white font-bold py-3 rounded-xl hover:bg-zinc-700 transition">Choisir Barber</button>
+            <div className="absolute -bottom-5 -left-2 hidden rounded-2xl border border-white/10 bg-zinc-900/95 px-4 py-3 shadow-xl sm:block">
+              <p className="text-xs font-bold"><Sparkles className="mr-1 inline h-4 w-4 text-yellow-300" /> Simple au quotidien</p>
+              <p className="mt-1 text-[10px] text-zinc-500">Votre activité au même endroit</p>
             </div>
+          </div>
+        </section>
 
-            {/* PLAN BARBER ANNUEL */}
-            <div className="bg-zinc-900 border-2 border-purple-500/50 rounded-3xl p-6 text-left relative flex flex-col shadow-lg shadow-purple-500/10">
-              <div className="absolute -top-3 left-1/2 -translate-x-1/2 bg-purple-400 text-black text-[10px] font-black uppercase tracking-widest px-3 py-1 rounded-full">Économisez 17%</div>
-              <div className="absolute top-4 right-4 bg-purple-500/20 text-purple-400 text-[10px] font-bold px-2 py-1 rounded-full">BARBER</div>
-              <p className="text-zinc-400 text-xs font-bold tracking-widest uppercase mb-2 mt-2">Barber Annuel</p>
-              <p className="text-4xl font-black tracking-tight mb-1">20 000 <span className="text-xl text-zinc-500 font-normal">F</span></p>
-              <p className="text-zinc-500 text-sm mb-6">par an — soit 1 666 F/mois</p>
-              <ul className="space-y-2.5 mb-8 flex-1">
-                {['Tout du plan Barber', 'Accueil + Réservations', 'Support prioritaire', 'Aucun accès Revenus/Dépenses'].map(f => (
-                  <li key={f} className="flex items-center gap-2.5 text-sm text-zinc-300">
-                    <Check className="w-4 h-4 text-purple-400 shrink-0" /> {f}
-                  </li>
-                ))}
-              </ul>
-              <button onClick={onGetStarted} className="w-full bg-purple-500 text-white font-bold py-3 rounded-xl hover:bg-purple-600 transition">Choisir Barber Annuel</button>
+        <section className="border-y border-white/5 bg-white/[0.025] px-4 py-7">
+          <div className="mx-auto flex max-w-5xl flex-wrap justify-center gap-x-10 gap-y-4 text-xs font-semibold text-zinc-400">
+            <span><Smartphone className="mr-2 inline h-4 w-4 text-yellow-300" />Téléphone</span>
+            <span><Apple className="mr-2 inline h-4 w-4 text-yellow-300" />iPhone</span>
+            <span><Chrome className="mr-2 inline h-4 w-4 text-yellow-300" />Navigateur</span>
+            <span><Store className="mr-2 inline h-4 w-4 text-yellow-300" />Salon et Barber</span>
+          </div>
+        </section>
+
+        <section id="fonctionnalites" className="scroll-mt-24 px-4 py-20 sm:py-28">
+          <div className="mx-auto max-w-7xl">
+            <div className="mx-auto mb-12 max-w-2xl text-center">
+              <p className="text-xs font-black uppercase tracking-[0.3em] text-yellow-300">Tout au même endroit</p>
+              <h2 className="mt-4 text-3xl font-black sm:text-5xl">Concentrez-vous sur votre métier.</h2>
+              <p className="mt-5 text-sm leading-7 text-zinc-400 sm:text-base">Gardez une vision claire de votre activité sans multiplier les cahiers et les calculs.</p>
             </div>
-
-            {/* PLAN SALON COMPLET */}
-            <div className="bg-zinc-900 border border-zinc-800 rounded-3xl p-6 text-left relative flex flex-col">
-              <div className="absolute top-4 right-4 bg-yellow-500/20 text-yellow-400 text-[10px] font-bold px-2 py-1 rounded-full">SALON</div>
-              <p className="text-zinc-400 text-xs font-bold tracking-widest uppercase mb-2">Salon</p>
-              <p className="text-4xl font-black tracking-tight mb-1">5 000 <span className="text-xl text-zinc-500 font-normal">F</span></p>
-              <p className="text-zinc-500 text-sm mb-1">par mois</p>
-              <p className="text-zinc-500 text-xs mb-6">ou 50 000 F/an (2 mois offerts)</p>
-              <ul className="space-y-2.5 mb-8 flex-1">
-                {['Accès complet', 'Coiffeurs illimités', 'Tous les onglets', 'Support Wave & OM'].map(f => (
-                  <li key={f} className="flex items-center gap-2.5 text-sm text-zinc-300">
-                    <Check className="w-4 h-4 text-yellow-400 shrink-0" /> {f}
-                  </li>
-                ))}
-              </ul>
-              <button onClick={onGetStarted} className="w-full bg-white text-black font-bold py-3 rounded-xl hover:bg-zinc-200 transition">Choisir Salon</button>
+            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {features.map(({ Icon, title, text }, i) => (
+                <article key={title} className="group rounded-3xl border border-white/10 bg-gradient-to-br from-zinc-900 to-zinc-950 p-6 transition hover:-translate-y-1 hover:border-yellow-300/30">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-yellow-300/20 bg-yellow-300/10 text-yellow-300 group-hover:bg-yellow-300 group-hover:text-black"><Icon className="h-5 w-5" /></div>
+                  <p className="mt-6 text-[10px] font-bold tracking-[0.2em] text-zinc-600">0{i + 1}</p>
+                  <h3 className="mt-2 text-lg font-bold">{title}</h3>
+                  <p className="mt-3 text-sm leading-7 text-zinc-400">{text}</p>
+                </article>
+              ))}
             </div>
-
           </div>
-        </div>
-      </section>
+        </section>
 
-      {/* ── FAQ ── */}
-      <section className="py-16 sm:py-24 px-4">
-        <div className="max-w-2xl mx-auto">
-          <div className="text-center mb-12">
-            <p className="text-yellow-400 text-xs font-bold tracking-widest uppercase mb-3">FAQ</p>
-            <h2 className="text-3xl sm:text-4xl font-black tracking-tight">Questions fréquentes.</h2>
+        <section className="px-4 pb-20">
+          <div className="mx-auto grid max-w-6xl items-center gap-8 rounded-[2rem] border border-white/10 bg-gradient-to-br from-zinc-900 to-yellow-300/[0.06] p-7 sm:p-12 lg:grid-cols-2">
+            <div><p className="text-xs font-black uppercase tracking-[0.25em] text-yellow-300">Deux profils</p><h2 className="mt-4 text-3xl font-black sm:text-4xl">Une formule adaptée à votre activité.</h2><p className="mt-5 text-sm leading-7 text-zinc-400">Que vous travailliez seul ou avec une équipe, choisissez le profil qui correspond à votre façon de travailler.</p></div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="rounded-2xl border border-purple-300/20 bg-purple-300/[0.06] p-5"><Scissors className="h-6 w-6 text-purple-300" /><h3 className="mt-4 font-bold">Barber indépendant</h3><p className="mt-2 text-sm leading-6 text-zinc-400">Un espace pour gérer votre activité et vos réservations.</p></div>
+              <div className="rounded-2xl border border-yellow-300/20 bg-yellow-300/[0.06] p-5"><Users className="h-6 w-6 text-yellow-300" /><h3 className="mt-4 font-bold">Salon de coiffure</h3><p className="mt-2 text-sm leading-6 text-zinc-400">Des outils complets pour suivre les services, l’équipe et les finances.</p></div>
+            </div>
           </div>
-          <div className="space-y-3">
-            {faqs.map((faq, i) => (
-              <div key={i} className="bg-zinc-900 border border-zinc-800 rounded-2xl overflow-hidden">
-                <button onClick={() => setFaqOpen(faqOpen === i ? null : i)} className="w-full flex items-center justify-between px-5 py-4 text-left">
-                  <span className="font-semibold text-sm sm:text-base">{faq.q}</span>
-                  <ChevronDown className={`w-4 h-4 text-zinc-500 shrink-0 transition-transform ${faqOpen === i ? 'rotate-180' : ''}`} />
-                </button>
-                {faqOpen === i && (
-                  <div className="px-5 pb-4 text-zinc-400 text-sm leading-relaxed border-t border-zinc-800 pt-3">{faq.r}</div>
-                )}
-              </div>
-            ))}
+        </section>
+
+        <section id="offres" className="scroll-mt-24 bg-[#0d0d0f] px-4 py-20 sm:py-28">
+          <div className="mx-auto max-w-6xl">
+            <div className="mx-auto mb-12 max-w-2xl text-center"><p className="text-xs font-black uppercase tracking-[0.3em] text-yellow-300">Nos offres</p><h2 className="mt-4 text-3xl font-black sm:text-5xl">Des tarifs clairs.</h2><p className="mt-4 text-sm text-zinc-400">Choisissez le forfait qui correspond à votre activité.</p></div>
+            <div className="grid gap-5 lg:grid-cols-3">
+              <article className="flex flex-col rounded-3xl border border-white/10 bg-zinc-950 p-6 sm:p-7">
+                <span className="w-fit rounded-full bg-purple-300/10 px-3 py-1 text-[10px] font-black tracking-widest text-purple-200">BARBER</span><h3 className="mt-5 text-lg font-bold">Mensuel</h3><p className="mt-3 text-4xl font-black">2 000 <span className="text-base font-medium text-zinc-500">FCFA</span></p><p className="mt-1 text-xs text-zinc-500">par mois</p>
+                <ul className="my-7 flex-1 space-y-3 text-sm text-zinc-300">{['Espace personnel', 'Accueil et réservations', 'Support Wave et Orange Money'].map(x => <li key={x}><Check className="mr-2 inline h-4 w-4 text-purple-300" />{x}</li>)}<li className="text-zinc-500">— Revenus et dépenses</li></ul>
+                <button onClick={onGetStarted} className="w-full rounded-xl border border-white/15 bg-white/5 py-3 text-sm font-bold hover:bg-white/10">Choisir Barber</button>
+              </article>
+              <article className="relative flex flex-col rounded-3xl border border-purple-300/40 bg-gradient-to-b from-purple-300/[0.09] to-zinc-950 p-6 shadow-2xl shadow-purple-950/20 sm:p-7">
+                <span className="absolute -top-3 left-1/2 -translate-x-1/2 rounded-full bg-purple-300 px-4 py-1 text-[10px] font-black uppercase tracking-widest text-black">Offre annuelle</span><span className="mt-2 w-fit rounded-full bg-purple-300/10 px-3 py-1 text-[10px] font-black tracking-widest text-purple-200">BARBER</span><h3 className="mt-5 text-lg font-bold">Annuel</h3><p className="mt-3 text-4xl font-black">20 000 <span className="text-base font-medium text-zinc-500">FCFA</span></p><p className="mt-1 text-xs text-zinc-500">par an · environ 1 667 FCFA/mois</p>
+                <ul className="my-7 flex-1 space-y-3 text-sm text-zinc-300">{['Tout le forfait Barber', 'Accueil et réservations', 'Support prioritaire'].map(x => <li key={x}><Check className="mr-2 inline h-4 w-4 text-purple-300" />{x}</li>)}<li className="text-zinc-500">— Revenus et dépenses</li></ul>
+                <button onClick={onGetStarted} className="w-full rounded-xl bg-purple-300 py-3 text-sm font-black text-black hover:bg-purple-200">Choisir Barber annuel</button>
+              </article>
+              <article className="flex flex-col rounded-3xl border border-yellow-300/30 bg-gradient-to-b from-yellow-300/[0.07] to-zinc-950 p-6 sm:p-7">
+                <span className="w-fit rounded-full bg-yellow-300/10 px-3 py-1 text-[10px] font-black tracking-widest text-yellow-200">SALON</span><h3 className="mt-5 text-lg font-bold">Gestion complète</h3><p className="mt-3 text-4xl font-black">5 000 <span className="text-base font-medium text-zinc-500">FCFA</span></p><p className="mt-1 text-xs text-zinc-500">par mois · ou 50 000 FCFA/an</p>
+                <ul className="my-7 flex-1 space-y-3 text-sm text-zinc-300">{['Accès complet à la plateforme', 'Services et transactions', 'Revenus et dépenses', 'Gestion de l’équipe', 'Réservations et tickets'].map(x => <li key={x}><Check className="mr-2 inline h-4 w-4 text-yellow-300" />{x}</li>)}</ul>
+                <button onClick={onGetStarted} className="w-full rounded-xl bg-yellow-300 py-3 text-sm font-black text-black hover:bg-yellow-200">Choisir Salon</button>
+              </article>
+            </div>
+            <p className="mt-6 text-center text-xs text-zinc-600">Les fonctionnalités accessibles dépendent du profil et de l’abonnement actif.</p>
           </div>
-        </div>
-      </section>
+        </section>
 
-      {/* ── CTA FINAL ── */}
-      <section className="py-16 sm:py-24 px-4">
-        <div className="max-w-2xl mx-auto text-center">
-          <div className="bg-zinc-900 border border-zinc-800 rounded-3xl p-10 sm:p-14">
-            <h2 className="text-3xl sm:text-4xl font-black tracking-tight mb-4">Prêt à gérer votre activité<br />comme un pro ?</h2>
-            <p className="text-zinc-400 text-sm mb-8 font-light">Rejoignez les salons et barbers qui font confiance à La Coupe.</p>
-
-            {showInstallButton && (
-              <div className="mb-5">
-                <button onClick={handleInstallClick} className="inline-flex items-center gap-3 bg-green-600 hover:bg-green-700 text-white font-bold px-8 py-4 rounded-2xl text-base shadow-xl transition-all hover:-translate-y-0.5">
-                  <Download className="w-5 h-5" />
-                  Télécharger l'application
-                  <Zap className="w-5 h-5" />
-                </button>
-              </div>
-            )}
-
-            <button onClick={onGetStarted} className="bg-white text-black font-bold px-10 py-4 rounded-2xl text-base hover:bg-zinc-200 transition hover:-translate-y-0.5 inline-block">
-              Commencer maintenant →
-            </button>
+        <section id="installation" className="scroll-mt-24 px-4 py-20">
+          <div className="mx-auto flex max-w-5xl flex-col items-center justify-between gap-8 rounded-[2rem] border border-white/10 bg-gradient-to-r from-zinc-900 to-zinc-950 p-7 text-center sm:p-10 lg:flex-row lg:text-left">
+            <div className="max-w-xl"><p className="text-xs font-black uppercase tracking-[0.25em] text-yellow-300">Toujours à portée de main</p><h2 className="mt-3 text-2xl font-black sm:text-3xl">Utilisez LE COUPE comme une application.</h2><p className="mt-3 text-sm leading-7 text-zinc-400">Ajoutez un raccourci sur votre téléphone ou ordinateur pour retrouver votre espace plus facilement.</p>{installed && <p className="mt-3 text-xs font-semibold text-green-300"><Check className="mr-1 inline h-4 w-4" /> Application installée sur cet appareil.</p>}{!installed && !installable && <p className="mt-3 text-xs text-zinc-600">L’option dépend du navigateur utilisé.</p>}</div>
+            <button onClick={handleInstall} className="shrink-0 rounded-2xl bg-green-500 px-7 py-4 text-sm font-black text-black transition hover:-translate-y-1 hover:bg-green-400"><Download className="mr-2 inline h-5 w-5" />Installer LE COUPE <Zap className="ml-2 inline h-4 w-4" /></button>
           </div>
-        </div>
-      </section>
+        </section>
 
-      {/* ── FOOTER ── */}
-      <footer className="border-t border-zinc-800 py-8 px-4 text-center">
-        <div className="flex items-center justify-center gap-2 mb-3">
-          <div className="w-7 h-7 bg-white rounded-lg flex items-center justify-center"><Scissors className="w-3.5 h-3.5 text-black" /></div>
-          <span className="font-bold tracking-widest text-xs uppercase">La Coupe</span>
-        </div>
-        <p className="text-zinc-500 text-xs">Salon de Coiffure & Barber — Dakar, Sénégal</p>
-        <p className="text-zinc-600 text-xs mt-2">© 2026 La Coupe. Tous droits réservés.</p>
-      </footer>
+        <section id="faq" className="scroll-mt-24 px-4 py-20 sm:py-24">
+          <div className="mx-auto max-w-3xl"><div className="mb-10 text-center"><p className="text-xs font-black uppercase tracking-[0.3em] text-yellow-300">Besoin de précisions ?</p><h2 className="mt-4 text-3xl font-black sm:text-4xl">Questions fréquentes.</h2></div>
+            <div className="space-y-3">{faqs.map(([q, a], i) => <div key={q} className="overflow-hidden rounded-2xl border border-white/10 bg-zinc-900/70"><button onClick={() => setFaqOpen(faqOpen === i ? null : i)} className="flex w-full items-center justify-between gap-4 px-5 py-5 text-left"><span className="text-sm font-bold sm:text-base">{q}</span><ChevronDown className={`h-5 w-5 shrink-0 text-zinc-500 transition ${faqOpen === i ? 'rotate-180 text-yellow-300' : ''}`} /></button>{faqOpen === i && <p className="border-t border-white/10 px-5 py-4 text-sm leading-7 text-zinc-400">{a}</p>}</div>)}</div>
+          </div>
+        </section>
 
-      <style>{`
-        @keyframes pulse-slow {
-          0%, 100% { opacity: 1; transform: scale(1); }
-          50% { opacity: 0.9; transform: scale(1.02); }
-        }
-        .animate-pulse-slow {
-          animation: pulse-slow 2s ease-in-out infinite;
-        }
-      `}</style>
+        <section className="px-4 pb-20"><div className="mx-auto max-w-5xl rounded-[2rem] border border-yellow-300/20 bg-gradient-to-br from-yellow-300/10 via-zinc-900 to-zinc-950 px-6 py-14 text-center sm:px-12"><p className="text-xs font-black uppercase tracking-[0.3em] text-yellow-300">Passez à une gestion plus simple</p><h2 className="mx-auto mt-4 max-w-2xl text-3xl font-black sm:text-5xl">Prêt à faire évoluer votre activité ?</h2><p className="mx-auto mt-5 max-w-xl text-sm leading-7 text-zinc-400">Créez votre espace LE COUPE et découvrez les outils conçus pour votre quotidien.</p><button onClick={onGetStarted} className="mt-8 rounded-2xl bg-white px-8 py-4 text-sm font-black text-black hover:-translate-y-1 hover:bg-yellow-200">Commencer maintenant <ArrowRight className="ml-2 inline h-4 w-4" /></button></div></section>
+      </main>
+
+      <footer className="border-t border-white/10 px-4 py-9"><div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-4 sm:flex-row"><div className="flex items-center gap-3"><span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white text-black"><Scissors className="h-4 w-4" /></span><span className="text-xs font-black tracking-[0.22em]">LE COUPE</span></div><p className="text-center text-xs text-zinc-600">Salon de coiffure & Barber · Dakar, Sénégal</p><p className="text-xs text-zinc-700">© {new Date().getFullYear()} LE COUPE. Tous droits réservés.</p></div></footer>
     </div>
   );
 }

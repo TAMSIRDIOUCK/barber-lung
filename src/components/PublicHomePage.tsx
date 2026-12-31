@@ -645,13 +645,11 @@ export default function PublicHomePage({
 
   const [showHistory, setShowHistory] = useState(false);
 
-  // ✅ État du profil public + post ciblé
   const [showPublicProfile, setShowPublicProfile] = useState<string | null>(null);
   const [initialPostId, setInitialPostId] = useState<string | null>(null);
   const [initialPostIndex, setInitialPostIndex] = useState<number | null>(null);
   const [profileKey, setProfileKey] = useState(0);
 
-  // ✅ Cache des miniatures vidéo (persisté)
   const [videoThumbnails, setVideoThumbnails] = useState<Record<string, string>>(() => {
     try {
       const raw = localStorage.getItem('video_thumbnails_cache');
@@ -698,7 +696,6 @@ export default function PublicHomePage({
     return getStoryStatus(salonId, stories, viewedStories);
   }, [stories, viewedStories]);
 
-  // ✅ Ouvre le profil sans post ciblé
   const viewProfile = useCallback((salonId: string) => {
     setInitialPostId(null);
     setInitialPostIndex(null);
@@ -706,7 +703,6 @@ export default function PublicHomePage({
     setShowPublicProfile(salonId);
   }, []);
 
-  // ✅ Ouvre le profil ET le feed directement sur le post cliqué
   const viewProfileWithPost = useCallback(
     (salonId: string, postId: string, postIndex?: number) => {
       setInitialPostId(postId);
@@ -2828,7 +2824,7 @@ export default function PublicHomePage({
                     className={`flex-1 min-w-[100px] flex items-center justify-center gap-2 font-semibold py-2.5 rounded-xl text-sm transition disabled:opacity-50 ${
                       isFollowing
                         ? 'bg-zinc-800 hover:bg-zinc-700 text-white'
-                        : 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                        : 'bg-blue-600 hover:bg-blue-700 text-white'
                     }`}
                   >
                     {isLoading ? (
@@ -2950,60 +2946,75 @@ export default function PublicHomePage({
         )}
       </div>
 
+      {/* ✅ Barre du bas conditionnelle */}
       {!mapFullscreen && (
-        <nav className="fixed bottom-0 left-0 right-0 z-40 bg-black border-t border-zinc-800 pb-[env(safe-area-inset-bottom)]">
-          <div className="flex items-center justify-around px-2 py-2 max-w-lg md:max-w-2xl mx-auto">
-            <button
-              onClick={() => { if (onNavigateToPage) onNavigateToPage('publicHome'); }}
-              className="flex flex-col items-center gap-0.5 px-2 py-1 group"
-            >
-              <div className="p-1 rounded-xl transition-all flex items-center justify-center bg-white">
-                <Home className="w-5 h-5 text-black" />
-              </div>
-              <span className="text-[8px] font-medium text-white">Accueil</span>
-            </button>
+        isAuthenticated ? (
+          <nav className="fixed bottom-0 left-0 right-0 z-40 bg-black border-t border-zinc-800 pb-[env(safe-area-inset-bottom)]">
+            <div className="flex items-center justify-around px-2 py-2 max-w-lg md:max-w-2xl mx-auto">
+              <button
+                onClick={() => { if (onNavigateToPage) onNavigateToPage('publicHome'); }}
+                className="flex flex-col items-center gap-0.5 px-2 py-1 group"
+              >
+                <div className="p-1 rounded-xl transition-all flex items-center justify-center bg-white">
+                  <Home className="w-5 h-5 text-black" />
+                </div>
+                <span className="text-[8px] font-medium text-white">Accueil</span>
+              </button>
 
-            <button
-              onClick={() => { if (onNavigateToPage) onNavigateToPage('home'); }}
-              className="flex flex-col items-center gap-0.5 px-2 py-1 group"
-            >
-              <div className="p-1 rounded-xl transition-all flex items-center justify-center group-hover:bg-white/10">
-                <Scissors className="w-5 h-5 text-zinc-600 group-hover:text-white" />
-              </div>
-              <span className="text-[8px] font-medium text-zinc-600 group-hover:text-white">Services</span>
-            </button>
+              <button
+                onClick={() => { if (onNavigateToPage) onNavigateToPage('home'); }}
+                className="flex flex-col items-center gap-0.5 px-2 py-1 group"
+              >
+                <div className="p-1 rounded-xl transition-all flex items-center justify-center group-hover:bg-white/10">
+                  <Scissors className="w-5 h-5 text-zinc-600 group-hover:text-white" />
+                </div>
+                <span className="text-[8px] font-medium text-zinc-600 group-hover:text-white">Services</span>
+              </button>
 
-            <button
-              onClick={() => { if (onNavigateToPage) onNavigateToPage('bookings'); }}
-              className="flex flex-col items-center gap-0.5 px-2 py-1 group"
-            >
-              <div className="p-1 rounded-xl transition-all flex items-center justify-center group-hover:bg-white/10">
-                <CalendarCheck className="w-5 h-5 text-zinc-600 group-hover:text-white" />
-              </div>
-              <span className="text-[8px] font-medium text-zinc-600 group-hover:text-white">Réservations</span>
-            </button>
+              <button
+                onClick={() => { if (onNavigateToPage) onNavigateToPage('bookings'); }}
+                className="flex flex-col items-center gap-0.5 px-2 py-1 group"
+              >
+                <div className="p-1 rounded-xl transition-all flex items-center justify-center group-hover:bg-white/10">
+                  <CalendarCheck className="w-5 h-5 text-zinc-600 group-hover:text-white" />
+                </div>
+                <span className="text-[8px] font-medium text-zinc-600 group-hover:text-white">Réservations</span>
+              </button>
 
-            <button
-              onClick={() => { if (onNavigateToPage) onNavigateToPage('revenue'); }}
-              className="flex flex-col items-center gap-0.5 px-2 py-1 group"
-            >
-              <div className="p-1 rounded-xl transition-all flex items-center justify-center group-hover:bg-white/10">
-                <TrendingUp className="w-5 h-5 text-zinc-600 group-hover:text-white" />
-              </div>
-              <span className="text-[8px] font-medium text-zinc-600 group-hover:text-white">Revenus</span>
-            </button>
+              <button
+                onClick={() => { if (onNavigateToPage) onNavigateToPage('revenue'); }}
+                className="flex flex-col items-center gap-0.5 px-2 py-1 group"
+              >
+                <div className="p-1 rounded-xl transition-all flex items-center justify-center group-hover:bg-white/10">
+                  <TrendingUp className="w-5 h-5 text-zinc-600 group-hover:text-white" />
+                </div>
+                <span className="text-[8px] font-medium text-zinc-600 group-hover:text-white">Revenus</span>
+              </button>
 
-            <button
-              onClick={() => { if (onNavigateToPage) onNavigateToPage('expenses'); }}
-              className="flex flex-col items-center gap-0.5 px-2 py-1 group"
-            >
-              <div className="p-1 rounded-xl transition-all flex items-center justify-center group-hover:bg-white/10">
-                <DollarSign className="w-5 h-5 text-zinc-600 group-hover:text-white" />
-              </div>
-              <span className="text-[8px] font-medium text-zinc-600 group-hover:text-white">Dépenses</span>
-            </button>
+              <button
+                onClick={() => { if (onNavigateToPage) onNavigateToPage('expenses'); }}
+                className="flex flex-col items-center gap-0.5 px-2 py-1 group"
+              >
+                <div className="p-1 rounded-xl transition-all flex items-center justify-center group-hover:bg-white/10">
+                  <DollarSign className="w-5 h-5 text-zinc-600 group-hover:text-white" />
+                </div>
+                <span className="text-[8px] font-medium text-zinc-600 group-hover:text-white">Dépenses</span>
+              </button>
+            </div>
+          </nav>
+        ) : (
+          <div className="fixed bottom-0 left-0 right-0 z-40 bg-black border-t border-zinc-800 pb-[env(safe-area-inset-bottom)] px-4 py-3">
+            <div className="max-w-lg md:max-w-2xl mx-auto">
+              <button
+                onClick={onNavigateToLogin}
+                className="w-full bg-white text-black font-bold py-3.5 rounded-2xl flex items-center justify-center gap-2 text-sm hover:bg-zinc-200 transition active:scale-[0.98]"
+              >
+                <LogIn className="w-5 h-5" />
+                Se connecter / S'inscrire
+              </button>
+            </div>
           </div>
-        </nav>
+        )
       )}
 
       {selectedStory && (

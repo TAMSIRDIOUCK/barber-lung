@@ -20,7 +20,6 @@ export async function checkSalonSubscription(
       .select('status')
       .eq('user_id', salonUserId);
 
-    // 🔥 LOG POUR VOIR CE QUI SE PASSE
     console.log('🔍 CHECK SUBSCRIPTION:', {
       salonUserId,
       subs,
