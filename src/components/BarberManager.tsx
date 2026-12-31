@@ -22,7 +22,7 @@ interface BarberManagerProps {
 
 // Colonnes candidates pour identifier le salon propriétaire
 const SALON_COL_CANDIDATES = [
-  'user_id',          // ✅ colonne réelle dans ta table barbers
+  'user_id',
   'salon_user_id',
   'salon_id',
   'owner_id',
@@ -77,22 +77,13 @@ export function BarberManager({ userId, onSelect, selectedBarberName, onInvite }
       setHasPhoto(keys.includes('photo'));
       setHasCreatedAt(keys.includes('created_at'));
 
-      // Détecte la colonne du salon (user_id en priorité)
       const foundSalonCol = SALON_COL_CANDIDATES.find((c) => keys.includes(c)) || null;
       setSalonCol(foundSalonCol);
 
-      console.log('[BarberManager] Colonnes barbers:', keys);
-      console.log('[BarberManager] Colonne salon détectée:', foundSalonCol);
-
-      // Filtre : on garde les barbers dont la colonne salon = userId.
-      // Si aucun match mais que user_id est vide/NULL, on considère qu'ils appartiennent au salon
-      // (utile pour les barbers créés sans compte lié).
       let mine = foundSalonCol
         ? allRows.filter((b) => String(b[foundSalonCol]) === String(userId))
         : allRows;
 
-      // Fallback : si aucun barber trouvé par user_id, on affiche ceux qui n'ont pas de user_id
-      // (créés par le salon avant liaison)
       if (mine.length === 0 && foundSalonCol) {
         mine = allRows.filter((b) => !b[foundSalonCol] || String(b[foundSalonCol]).trim() === '');
       }
@@ -243,7 +234,7 @@ export function BarberManager({ userId, onSelect, selectedBarberName, onInvite }
   }
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       {error && (
         <div className="bg-red-950/40 border border-red-800 rounded-xl p-3 text-sm text-red-300 flex items-center justify-between gap-3">
           <span>{error}</span>
@@ -251,27 +242,28 @@ export function BarberManager({ userId, onSelect, selectedBarberName, onInvite }
         </div>
       )}
 
-      {/* ✅ Grille responsive : 2 colonnes mobile, 3 tablette, 4 desktop */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 sm:gap-4">
+      {/* Grille compacte et responsive, sans fond lourd */}
+      <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-2 sm:gap-3">
         {barbers.map((barber) => {
           const isSelected = selectedBarberName === barber.name;
           const isMenuOpen = activeMenuId === barber.id;
+          const isLinked = !!barber.user_id;
 
           return (
             <div
               key={barber.id}
-              className={`relative bg-zinc-900 border rounded-2xl p-3 transition-all ${
+              className={`relative rounded-xl p-2 transition-all border ${
                 isSelected
-                  ? 'border-green-500 bg-green-950/20 ring-2 ring-green-500/50'
-                  : 'border-zinc-700 hover:border-zinc-500'
+                  ? 'border-green-500 ring-1 ring-green-500/50'
+                  : 'border-zinc-800 hover:border-zinc-600'
               }`}
             >
-              {/* Bouton sélection : photo + nom */}
+              {/* Bouton sélection : photo + nom + statut */}
               <button
                 onClick={() => onSelect(isSelected ? null : barber)}
                 className="w-full flex flex-col items-center text-center"
               >
-                <div className="relative w-16 h-16 sm:w-20 sm:h-20 rounded-full overflow-hidden bg-zinc-800 flex items-center justify-center">
+                <div className="relative w-14 h-14 sm:w-16 sm:h-16 rounded-full overflow-hidden bg-zinc-900 flex items-center justify-center border border-zinc-800">
                   {barber.photo ? (
                     <img
                       src={barber.photo}
@@ -279,41 +271,33 @@ export function BarberManager({ userId, onSelect, selectedBarberName, onInvite }
                       className="w-full h-full object-cover"
                     />
                   ) : (
-                    <Scissors className="w-7 h-7 sm:w-8 sm:h-8 text-zinc-400" />
-                  )}
-                  {isSelected && (
-                    <span className="absolute -bottom-1 -right-1 w-6 h-6 bg-green-500 rounded-full flex items-center justify-center border-2 border-zinc-900">
-                      <Check className="w-3.5 h-3.5 text-black" />
-                    </span>
+                    <Scissors className="w-6 h-6 text-zinc-500" />
                   )}
                 </div>
 
-                <p className="text-white text-xs sm:text-sm font-semibold mt-2 max-w-full truncate">
+                <p className="text-white text-[11px] sm:text-xs font-semibold mt-1.5 max-w-full truncate">
                   {barber.name}
                 </p>
 
-                {barber.user_id ? (
-                  <span className="mt-1 text-[10px] px-2 py-0.5 rounded-full bg-green-950/40 text-green-400">
-                    Compte lié
-                  </span>
-                ) : (
-                  <span className="mt-1 text-[10px] px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-500">
-                    Sans compte
-                  </span>
-                )}
+                {/* Statut : Invité en vert / Non invité en gris */}
+                <span className={`mt-0.5 text-[10px] font-medium ${
+                  isLinked ? 'text-green-400' : 'text-zinc-500'
+                }`}>
+                  {isLinked ? 'Invité' : 'Non invité'}
+                </span>
               </button>
 
-              {/* Menu 3 points bien positionné dans le coin supérieur droit */}
-              <div className="barber-menu-container absolute top-2 right-2">
+              {/* Menu 3 points */}
+              <div className="barber-menu-container absolute top-1 right-1">
                 <button
                   onClick={(e) => {
                     e.stopPropagation();
                     setActiveMenuId(isMenuOpen ? null : barber.id);
                   }}
-                  className="p-1.5 rounded-full bg-zinc-800/80 hover:bg-zinc-700 transition-colors"
+                  className="p-1 rounded-full hover:bg-zinc-800 transition-colors"
                   aria-label="Options"
                 >
-                  <MoreHorizontal className="w-4 h-4 text-zinc-300" />
+                  <MoreHorizontal className="w-4 h-4 text-zinc-400" />
                 </button>
 
                 {isMenuOpen && (
@@ -361,23 +345,23 @@ export function BarberManager({ userId, onSelect, selectedBarberName, onInvite }
           );
         })}
 
-        {/* Carte + Ajouter responsive */}
+        {/* Carte + Ajouter compacte */}
         {!showAddForm && (
           <button
             onClick={() => setShowAddForm(true)}
-            className="min-h-[140px] rounded-2xl border-2 border-dashed border-zinc-700 flex flex-col items-center justify-center hover:border-white hover:bg-zinc-900/50 transition"
+            className="rounded-xl border-2 border-dashed border-zinc-800 flex flex-col items-center justify-center hover:border-zinc-500 transition min-h-[110px]"
           >
-            <Plus className="w-7 h-7 text-zinc-400" />
-            <span className="text-zinc-400 text-xs mt-1 font-medium">Ajouter</span>
+            <Plus className="w-6 h-6 text-zinc-500" />
+            <span className="text-zinc-500 text-[10px] mt-1 font-medium">Ajouter</span>
           </button>
         )}
       </div>
 
       {/* Formulaire d'ajout */}
       {showAddForm && (
-        <div className="bg-zinc-900 border border-zinc-700 rounded-2xl p-4 space-y-3">
+        <div className="border border-zinc-800 rounded-xl p-3 space-y-2.5">
           <div className="flex items-center gap-2">
-            <UserPlus className="w-5 h-5 text-white" />
+            <UserPlus className="w-4 h-4 text-white" />
             <h4 className="text-white font-bold text-sm">Nouveau coiffeur</h4>
           </div>
           <input
@@ -385,7 +369,7 @@ export function BarberManager({ userId, onSelect, selectedBarberName, onInvite }
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
             placeholder="Nom du coiffeur"
-            className="w-full bg-zinc-800 text-white rounded-lg px-3 py-2.5 border border-zinc-600 focus:outline-none focus:border-white text-sm"
+            className="w-full bg-zinc-900 text-white rounded-lg px-3 py-2 border border-zinc-700 focus:outline-none focus:border-white text-sm"
             autoFocus
           />
           {hasPhoto && (
@@ -394,30 +378,20 @@ export function BarberManager({ userId, onSelect, selectedBarberName, onInvite }
               value={newPhoto}
               onChange={(e) => setNewPhoto(e.target.value)}
               placeholder="URL de la photo (optionnel)"
-              className="w-full bg-zinc-800 text-white rounded-lg px-3 py-2.5 border border-zinc-600 focus:outline-none focus:border-white text-sm"
+              className="w-full bg-zinc-900 text-white rounded-lg px-3 py-2 border border-zinc-700 focus:outline-none focus:border-white text-sm"
             />
-          )}
-          {newPhoto.trim() && (
-            <div className="flex justify-center">
-              <img
-                src={newPhoto}
-                alt="Aperçu"
-                className="w-16 h-16 rounded-full object-cover border border-zinc-700"
-                onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}
-              />
-            </div>
           )}
           <div className="flex gap-2">
             <button
               onClick={handleAdd}
               disabled={saving || !newName.trim()}
-              className="flex-1 bg-white text-black py-2.5 rounded-lg font-semibold hover:bg-zinc-200 transition disabled:opacity-50 text-sm"
+              className="flex-1 bg-white text-black py-2 rounded-lg font-semibold hover:bg-zinc-200 transition disabled:opacity-50 text-sm"
             >
               {saving ? 'Ajout...' : 'Ajouter'}
             </button>
             <button
               onClick={() => { setShowAddForm(false); setNewName(''); setNewPhoto(''); setError(''); }}
-              className="flex-1 bg-zinc-800 text-white py-2.5 rounded-lg font-semibold hover:bg-zinc-700 transition text-sm"
+              className="flex-1 bg-zinc-800 text-white py-2 rounded-lg font-semibold hover:bg-zinc-700 transition text-sm"
             >
               Annuler
             </button>
@@ -427,17 +401,17 @@ export function BarberManager({ userId, onSelect, selectedBarberName, onInvite }
 
       {/* Coiffeurs supprimés */}
       {deletedBarbers.length > 0 && hasStatus && (
-        <div className="mt-2">
+        <div>
           <button
             onClick={() => setShowDeleted((v) => !v)}
-            className="text-zinc-400 text-xs hover:text-white transition"
+            className="text-zinc-500 text-xs hover:text-white transition"
           >
             {showDeleted ? '▼' : '▶'} Coiffeurs supprimés ({deletedBarbers.length})
           </button>
           {showDeleted && (
             <div className="mt-2 space-y-2">
               {deletedBarbers.map((b) => (
-                <div key={b.id} className="flex items-center justify-between bg-zinc-900 border border-zinc-800 rounded-lg p-2">
+                <div key={b.id} className="flex items-center justify-between border border-zinc-800 rounded-lg p-2">
                   <span className="text-zinc-400 text-sm">{b.name}</span>
                   <button
                     onClick={() => handleRestore(b)}
@@ -478,16 +452,6 @@ export function BarberManager({ userId, onSelect, selectedBarberName, onInvite }
                 className="w-full bg-zinc-800 text-white rounded-lg px-4 py-2.5 mb-3 border border-zinc-600 focus:outline-none focus:border-white"
                 placeholder="URL de la photo (optionnel)"
               />
-            )}
-            {hasPhoto && editPhoto.trim() && (
-              <div className="flex justify-center mb-3">
-                <img
-                  src={editPhoto}
-                  alt="Aperçu"
-                  className="w-16 h-16 rounded-full object-cover border border-zinc-700"
-                  onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}
-                />
-              </div>
             )}
             <div className="flex gap-3">
               <button
