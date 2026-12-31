@@ -148,7 +148,8 @@ function EditModal({ item, type, onSave, onClose }: {
   );
 }
 
-// ✅ Modal d'invitation : cherche le code dans profiles4.access_code
+// ✅ Modal d'invitation : utilise la fonction RPC check_barber_code (SECURITY DEFINER)
+// pour contourner l'erreur "infinite recursion detected in policy for relation profiles4"
 function InviteBarberModal({ userId, barberName, barberId, onClose, onSuccess }: {
   userId: string; barberName?: string; barberId?: string; onClose: () => void; onSuccess?: () => void;
 }) {
@@ -163,24 +164,19 @@ function InviteBarberModal({ userId, barberName, barberId, onClose, onSuccess }:
     setError('');
 
     try {
-      // 1. Chercher l'utilisateur (barber) dans profiles4 par son access_code
-      const { data: profile, error: profError } = await supabase
-        .from('profiles4')
-        .select('id, email, access_code')
-        .ilike('access_code', trimmed)
-        .maybeSingle();
+      // 1. Appel de la fonction RPC SECURITY DEFINER qui lit profiles4 sans déclencher les RLS
+      const { data: barberUserId, error: rpcError } = await supabase
+        .rpc('check_barber_code', { p_code: trimmed });
 
-      if (profError) throw profError;
+      if (rpcError) throw rpcError;
 
-      if (!profile || !profile.id) {
+      if (!barberUserId) {
         setError("Code d'invitation invalide");
         setLoading(false);
         return;
       }
 
-      const barberUserId = profile.id;
-
-      // 2. Si on a un barberId (coiffeur existant dans barbers), on lie son user_id
+      // 2. Lier le coiffeur existant dans barbers à cet utilisateur
       if (barberId) {
         const { data: updated, error: upErr } = await supabase
           .from('barbers')
@@ -193,7 +189,6 @@ function InviteBarberModal({ userId, barberName, barberId, onClose, onSuccess }:
           throw new Error("Impossible de lier le coiffeur (droits Supabase)");
         }
       } else {
-        // Sinon, créer le barber dans la table barbers
         const { data: existing } = await supabase
           .from('barbers')
           .select('id')
@@ -210,7 +205,7 @@ function InviteBarberModal({ userId, barberName, barberId, onClose, onSuccess }:
         }
       }
 
-      // 3. Marquer l'invitation comme acceptée si elle existe dans barber_invitations
+      // 3. Mettre à jour l'invitation si la table barber_invitations existe
       try {
         const { data: invRows } = await supabase
           .from('barber_invitations')
@@ -230,7 +225,7 @@ function InviteBarberModal({ userId, barberName, barberId, onClose, onSuccess }:
           }
         }
       } catch {
-        // Table barber_invitations optionnelle — on ignore
+        // Table barber_invitations optionnelle
       }
 
       onSuccess?.();
