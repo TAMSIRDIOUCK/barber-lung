@@ -6,6 +6,7 @@ import { supabase } from '../lib/supabase';
 export interface Barber {
   id: string;
   name: string;
+  photo?: string | null;
   user_id?: string | null;
   status?: string;
   created_at?: string;
@@ -19,12 +20,12 @@ interface BarberManagerProps {
   onInvite?: (barber: { id: string; name: string }) => void;
 }
 
-// Colonnes candidates pour identifier le salon propriétaire du barber
+// Colonnes candidates pour identifier le salon propriétaire
 const SALON_COL_CANDIDATES = [
+  'user_id',          // ✅ colonne réelle dans ta table barbers
   'salon_user_id',
   'salon_id',
   'owner_id',
-  'user_id',
   'salon_owner_id',
   'created_by',
 ];
@@ -36,23 +37,23 @@ export function BarberManager({ userId, onSelect, selectedBarberName, onInvite }
   const [activeMenuId, setActiveMenuId] = useState<string | null>(null);
   const [showAddForm, setShowAddForm] = useState(false);
   const [newName, setNewName] = useState('');
+  const [newPhoto, setNewPhoto] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [editBarber, setEditBarber] = useState<Barber | null>(null);
   const [editName, setEditName] = useState('');
+  const [editPhoto, setEditPhoto] = useState('');
   const [showDeleted, setShowDeleted] = useState(false);
 
-  // Colonnes détectées
   const [salonCol, setSalonCol] = useState<string | null>(null);
   const [hasStatus, setHasStatus] = useState(false);
-  const [hasUserId, setHasUserId] = useState(false);
+  const [hasPhoto, setHasPhoto] = useState(false);
   const [hasCreatedAt, setHasCreatedAt] = useState(false);
 
   const loadBarbers = useCallback(async () => {
     setLoading(true);
     setError('');
     try {
-      // 1. On récupère toutes les colonnes via select('*') pour ne rien casser
       const { data, error: fetchError } = await supabase
         .from('barbers')
         .select('*')
@@ -68,41 +69,33 @@ export function BarberManager({ userId, onSelect, selectedBarberName, onInvite }
       if (allRows.length === 0) {
         setBarbers([]);
         setDeletedBarbers([]);
-        // On détecte quand même les colonnes sur une ligne vide via une requête limit 1
-        const { data: sample } = await supabase.from('barbers').select('*').limit(1);
-        if (sample && sample.length > 0) {
-          const keys = Object.keys(sample[0]);
-          setHasStatus(keys.includes('status'));
-          setHasUserId(keys.includes('user_id'));
-          setHasCreatedAt(keys.includes('created_at'));
-          const foundSalonCol = SALON_COL_CANDIDATES.find((c) => keys.includes(c)) || null;
-          setSalonCol(foundSalonCol);
-        }
         return;
       }
 
       const keys = Object.keys(allRows[0]);
       setHasStatus(keys.includes('status'));
-      setHasUserId(keys.includes('user_id'));
+      setHasPhoto(keys.includes('photo'));
       setHasCreatedAt(keys.includes('created_at'));
 
-      // 2. Détecte la colonne qui contient l'ID du salon
+      // Détecte la colonne du salon (user_id en priorité)
       const foundSalonCol = SALON_COL_CANDIDATES.find((c) => keys.includes(c)) || null;
       setSalonCol(foundSalonCol);
 
       console.log('[BarberManager] Colonnes barbers:', keys);
       console.log('[BarberManager] Colonne salon détectée:', foundSalonCol);
 
-      if (!foundSalonCol) {
-        // Aucune colonne salon connue : on affiche tout (fallback)
-        console.warn('[BarberManager] Aucune colonne salon trouvée, affichage de tous les barbers');
-        setBarbers(allRows);
-        setDeletedBarbers([]);
-        return;
-      }
+      // Filtre : on garde les barbers dont la colonne salon = userId.
+      // Si aucun match mais que user_id est vide/NULL, on considère qu'ils appartiennent au salon
+      // (utile pour les barbers créés sans compte lié).
+      let mine = foundSalonCol
+        ? allRows.filter((b) => String(b[foundSalonCol]) === String(userId))
+        : allRows;
 
-      // 3. Filtre les barbers appartenant à ce salon
-      const mine = allRows.filter((b) => String(b[foundSalonCol]) === String(userId));
+      // Fallback : si aucun barber trouvé par user_id, on affiche ceux qui n'ont pas de user_id
+      // (créés par le salon avant liaison)
+      if (mine.length === 0 && foundSalonCol) {
+        mine = allRows.filter((b) => !b[foundSalonCol] || String(b[foundSalonCol]).trim() === '');
+      }
 
       if (hasStatus) {
         setBarbers(mine.filter((b) => b.status !== 'deleted'));
@@ -151,6 +144,7 @@ export function BarberManager({ userId, onSelect, selectedBarberName, onInvite }
         name,
         [salonCol]: userId,
       };
+      if (hasPhoto && newPhoto.trim()) payload.photo = newPhoto.trim();
       if (hasStatus) payload.status = 'active';
       if (hasCreatedAt) payload.created_at = new Date().toISOString();
 
@@ -163,6 +157,7 @@ export function BarberManager({ userId, onSelect, selectedBarberName, onInvite }
       if (insertError) throw insertError;
       setBarbers((prev) => [...prev, data as Barber]);
       setNewName('');
+      setNewPhoto('');
       setShowAddForm(false);
     } catch (e: any) {
       console.error('[BarberManager] Erreur ajout:', e);
@@ -220,13 +215,16 @@ export function BarberManager({ userId, onSelect, selectedBarberName, onInvite }
     if (!name) return;
     setSaving(true);
     try {
+      const updates: Record<string, any> = { name };
+      if (hasPhoto && editPhoto.trim()) updates.photo = editPhoto.trim();
+
       const { error: upError } = await supabase
         .from('barbers')
-        .update({ name })
+        .update(updates)
         .eq('id', editBarber.id);
       if (upError) throw upError;
-      setBarbers((prev) => prev.map((b) => b.id === editBarber.id ? { ...b, name } : b));
-      if (selectedBarberName === editBarber.name) onSelect({ ...editBarber, name });
+      setBarbers((prev) => prev.map((b) => b.id === editBarber.id ? { ...b, ...updates } : b));
+      if (selectedBarberName === editBarber.name) onSelect({ ...editBarber, ...updates });
       setEditBarber(null);
     } catch (e: any) {
       console.error('[BarberManager] Erreur modification:', e);
@@ -245,7 +243,7 @@ export function BarberManager({ userId, onSelect, selectedBarberName, onInvite }
   }
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-4">
       {error && (
         <div className="bg-red-950/40 border border-red-800 rounded-xl p-3 text-sm text-red-300 flex items-center justify-between gap-3">
           <span>{error}</span>
@@ -253,53 +251,74 @@ export function BarberManager({ userId, onSelect, selectedBarberName, onInvite }
         </div>
       )}
 
-      <div className="flex flex-wrap gap-4">
+      {/* ✅ Grille responsive : 2 colonnes mobile, 3 tablette, 4 desktop */}
+      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 sm:gap-4">
         {barbers.map((barber) => {
           const isSelected = selectedBarberName === barber.name;
           const isMenuOpen = activeMenuId === barber.id;
 
           return (
-            <div key={barber.id} className="relative flex flex-col items-center">
+            <div
+              key={barber.id}
+              className={`relative bg-zinc-900 border rounded-2xl p-3 transition-all ${
+                isSelected
+                  ? 'border-green-500 bg-green-950/20 ring-2 ring-green-500/50'
+                  : 'border-zinc-700 hover:border-zinc-500'
+              }`}
+            >
+              {/* Bouton sélection : photo + nom */}
               <button
                 onClick={() => onSelect(isSelected ? null : barber)}
-                className={`relative w-20 h-20 rounded-full flex items-center justify-center transition-all ${
-                  isSelected
-                    ? 'bg-white text-black ring-2 ring-green-500'
-                    : 'bg-zinc-800 text-white hover:bg-zinc-700'
-                }`}
+                className="w-full flex flex-col items-center text-center"
               >
-                {isSelected ? <Check className="w-8 h-8" /> : <Scissors className="w-8 h-8" />}
-                {isSelected && (
-                  <span className="absolute -bottom-1 -right-1 w-6 h-6 bg-green-500 rounded-full flex items-center justify-center">
-                    <Check className="w-4 h-4 text-black" />
+                <div className="relative w-16 h-16 sm:w-20 sm:h-20 rounded-full overflow-hidden bg-zinc-800 flex items-center justify-center">
+                  {barber.photo ? (
+                    <img
+                      src={barber.photo}
+                      alt={barber.name}
+                      className="w-full h-full object-cover"
+                    />
+                  ) : (
+                    <Scissors className="w-7 h-7 sm:w-8 sm:h-8 text-zinc-400" />
+                  )}
+                  {isSelected && (
+                    <span className="absolute -bottom-1 -right-1 w-6 h-6 bg-green-500 rounded-full flex items-center justify-center border-2 border-zinc-900">
+                      <Check className="w-3.5 h-3.5 text-black" />
+                    </span>
+                  )}
+                </div>
+
+                <p className="text-white text-xs sm:text-sm font-semibold mt-2 max-w-full truncate">
+                  {barber.name}
+                </p>
+
+                {barber.user_id ? (
+                  <span className="mt-1 text-[10px] px-2 py-0.5 rounded-full bg-green-950/40 text-green-400">
+                    Compte lié
+                  </span>
+                ) : (
+                  <span className="mt-1 text-[10px] px-2 py-0.5 rounded-full bg-zinc-800 text-zinc-500">
+                    Sans compte
                   </span>
                 )}
               </button>
 
-              <p className="text-white text-xs font-medium mt-2 max-w-[80px] truncate text-center">
-                {barber.name}
-              </p>
-
-              {hasUserId && (
-                <p className="text-zinc-500 text-[10px] mt-0.5">
-                  {barber.user_id ? 'Compte lié' : 'Non lié'}
-                </p>
-              )}
-
-              <div className="barber-menu-container absolute top-0 right-0">
+              {/* Menu 3 points bien positionné dans le coin supérieur droit */}
+              <div className="barber-menu-container absolute top-2 right-2">
                 <button
                   onClick={(e) => {
                     e.stopPropagation();
                     setActiveMenuId(isMenuOpen ? null : barber.id);
                   }}
-                  className="p-1 rounded-full hover:bg-zinc-800 transition-colors"
+                  className="p-1.5 rounded-full bg-zinc-800/80 hover:bg-zinc-700 transition-colors"
+                  aria-label="Options"
                 >
-                  <MoreHorizontal className="w-4 h-4 text-zinc-400" />
+                  <MoreHorizontal className="w-4 h-4 text-zinc-300" />
                 </button>
 
                 {isMenuOpen && (
                   <div
-                    className="absolute top-full right-0 mt-1 bg-zinc-800 rounded-lg shadow-lg border border-zinc-700 p-1 z-20 min-w-[160px]"
+                    className="absolute top-full right-0 mt-1 bg-zinc-800 rounded-lg shadow-xl border border-zinc-700 p-1 z-30 w-44"
                     onClick={(e) => e.stopPropagation()}
                   >
                     {onInvite && (
@@ -310,7 +329,7 @@ export function BarberManager({ userId, onSelect, selectedBarberName, onInvite }
                         }}
                         className="w-full text-left px-3 py-2 text-sm text-white hover:bg-zinc-700 rounded-md transition flex items-center gap-2"
                       >
-                        <Plus className="w-3 h-3" /> Inviter par code
+                        <Plus className="w-3.5 h-3.5 text-green-400" /> Inviter par code
                       </button>
                     )}
 
@@ -318,11 +337,12 @@ export function BarberManager({ userId, onSelect, selectedBarberName, onInvite }
                       onClick={() => {
                         setEditBarber(barber);
                         setEditName(barber.name);
+                        setEditPhoto(barber.photo || '');
                         setActiveMenuId(null);
                       }}
                       className="w-full text-left px-3 py-2 text-sm text-white hover:bg-zinc-700 rounded-md transition flex items-center gap-2"
                     >
-                      <Edit2 className="w-3 h-3" /> Modifier
+                      <Edit2 className="w-3.5 h-3.5" /> Modifier
                     </button>
 
                     <button
@@ -332,7 +352,7 @@ export function BarberManager({ userId, onSelect, selectedBarberName, onInvite }
                       }}
                       className="w-full text-left px-3 py-2 text-sm text-red-400 hover:bg-zinc-700 rounded-md transition flex items-center gap-2"
                     >
-                      <Trash2 className="w-3 h-3" /> Supprimer
+                      <Trash2 className="w-3.5 h-3.5" /> Supprimer
                     </button>
                   </div>
                 )}
@@ -341,19 +361,21 @@ export function BarberManager({ userId, onSelect, selectedBarberName, onInvite }
           );
         })}
 
+        {/* Carte + Ajouter responsive */}
         {!showAddForm && (
           <button
             onClick={() => setShowAddForm(true)}
-            className="w-20 h-20 rounded-full border-2 border-dashed border-zinc-700 flex flex-col items-center justify-center hover:border-white transition"
+            className="min-h-[140px] rounded-2xl border-2 border-dashed border-zinc-700 flex flex-col items-center justify-center hover:border-white hover:bg-zinc-900/50 transition"
           >
-            <Plus className="w-6 h-6 text-zinc-400" />
-            <span className="text-zinc-400 text-[10px] mt-1">Ajouter</span>
+            <Plus className="w-7 h-7 text-zinc-400" />
+            <span className="text-zinc-400 text-xs mt-1 font-medium">Ajouter</span>
           </button>
         )}
       </div>
 
+      {/* Formulaire d'ajout */}
       {showAddForm && (
-        <div className="bg-zinc-900 border border-zinc-700 rounded-xl p-4 space-y-3">
+        <div className="bg-zinc-900 border border-zinc-700 rounded-2xl p-4 space-y-3">
           <div className="flex items-center gap-2">
             <UserPlus className="w-5 h-5 text-white" />
             <h4 className="text-white font-bold text-sm">Nouveau coiffeur</h4>
@@ -363,20 +385,39 @@ export function BarberManager({ userId, onSelect, selectedBarberName, onInvite }
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
             placeholder="Nom du coiffeur"
-            className="w-full bg-zinc-800 text-white rounded-lg px-3 py-2 border border-zinc-600 focus:outline-none focus:border-white"
+            className="w-full bg-zinc-800 text-white rounded-lg px-3 py-2.5 border border-zinc-600 focus:outline-none focus:border-white text-sm"
             autoFocus
           />
+          {hasPhoto && (
+            <input
+              type="url"
+              value={newPhoto}
+              onChange={(e) => setNewPhoto(e.target.value)}
+              placeholder="URL de la photo (optionnel)"
+              className="w-full bg-zinc-800 text-white rounded-lg px-3 py-2.5 border border-zinc-600 focus:outline-none focus:border-white text-sm"
+            />
+          )}
+          {newPhoto.trim() && (
+            <div className="flex justify-center">
+              <img
+                src={newPhoto}
+                alt="Aperçu"
+                className="w-16 h-16 rounded-full object-cover border border-zinc-700"
+                onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}
+              />
+            </div>
+          )}
           <div className="flex gap-2">
             <button
               onClick={handleAdd}
               disabled={saving || !newName.trim()}
-              className="flex-1 bg-white text-black py-2 rounded-lg font-semibold hover:bg-zinc-200 transition disabled:opacity-50"
+              className="flex-1 bg-white text-black py-2.5 rounded-lg font-semibold hover:bg-zinc-200 transition disabled:opacity-50 text-sm"
             >
               {saving ? 'Ajout...' : 'Ajouter'}
             </button>
             <button
-              onClick={() => { setShowAddForm(false); setNewName(''); setError(''); }}
-              className="flex-1 bg-zinc-800 text-white py-2 rounded-lg font-semibold hover:bg-zinc-700 transition"
+              onClick={() => { setShowAddForm(false); setNewName(''); setNewPhoto(''); setError(''); }}
+              className="flex-1 bg-zinc-800 text-white py-2.5 rounded-lg font-semibold hover:bg-zinc-700 transition text-sm"
             >
               Annuler
             </button>
@@ -384,8 +425,9 @@ export function BarberManager({ userId, onSelect, selectedBarberName, onInvite }
         </div>
       )}
 
+      {/* Coiffeurs supprimés */}
       {deletedBarbers.length > 0 && hasStatus && (
-        <div className="mt-4">
+        <div className="mt-2">
           <button
             onClick={() => setShowDeleted((v) => !v)}
             className="text-zinc-400 text-xs hover:text-white transition"
@@ -410,6 +452,7 @@ export function BarberManager({ userId, onSelect, selectedBarberName, onInvite }
         </div>
       )}
 
+      {/* Modal d'édition */}
       {editBarber && (
         <div className="fixed inset-0 bg-black/80 flex items-center justify-center z-50 p-4" onClick={() => setEditBarber(null)}>
           <div className="bg-zinc-900 rounded-2xl p-6 max-w-md w-full border border-zinc-700" onClick={(e) => e.stopPropagation()}>
@@ -423,21 +466,40 @@ export function BarberManager({ userId, onSelect, selectedBarberName, onInvite }
               type="text"
               value={editName}
               onChange={(e) => setEditName(e.target.value)}
-              className="w-full bg-zinc-800 text-white rounded-lg px-4 py-2 mb-4 border border-zinc-600 focus:outline-none focus:border-white"
+              className="w-full bg-zinc-800 text-white rounded-lg px-4 py-2.5 mb-3 border border-zinc-600 focus:outline-none focus:border-white"
               placeholder="Nom"
               autoFocus
             />
+            {hasPhoto && (
+              <input
+                type="url"
+                value={editPhoto}
+                onChange={(e) => setEditPhoto(e.target.value)}
+                className="w-full bg-zinc-800 text-white rounded-lg px-4 py-2.5 mb-3 border border-zinc-600 focus:outline-none focus:border-white"
+                placeholder="URL de la photo (optionnel)"
+              />
+            )}
+            {hasPhoto && editPhoto.trim() && (
+              <div className="flex justify-center mb-3">
+                <img
+                  src={editPhoto}
+                  alt="Aperçu"
+                  className="w-16 h-16 rounded-full object-cover border border-zinc-700"
+                  onError={(e) => { (e.target as HTMLImageElement).style.display = 'none'; }}
+                />
+              </div>
+            )}
             <div className="flex gap-3">
               <button
                 onClick={handleEditSave}
                 disabled={saving || !editName.trim()}
-                className="flex-1 bg-white text-black py-2 rounded-lg font-semibold hover:bg-zinc-200 transition disabled:opacity-50"
+                className="flex-1 bg-white text-black py-2.5 rounded-lg font-semibold hover:bg-zinc-200 transition disabled:opacity-50"
               >
                 {saving ? 'Sauvegarde...' : 'Sauvegarder'}
               </button>
               <button
                 onClick={() => setEditBarber(null)}
-                className="flex-1 bg-zinc-700 text-white py-2 rounded-lg font-semibold hover:bg-zinc-600 transition"
+                className="flex-1 bg-zinc-700 text-white py-2.5 rounded-lg font-semibold hover:bg-zinc-600 transition"
               >
                 Annuler
               </button>
