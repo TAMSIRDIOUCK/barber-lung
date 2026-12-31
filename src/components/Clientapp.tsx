@@ -444,9 +444,6 @@ export function ClientApp() {
   }
 
   if (appState === 'app' && authUser && AppComponent) {
-    // ✅ Plus de rendu plein écran BarberAccessCodeSetup + BarberRevenuePage.
-    //    La page « Mes revenus » et « Invitations » sont gérées par App.tsx via
-    //    les onglets de la barre du bas.
     return (
       <AppComponent
         authUser={authUser}
