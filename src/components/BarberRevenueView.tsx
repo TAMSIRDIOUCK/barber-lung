@@ -1,13 +1,14 @@
 // src/components/BarberRevenueView.tsx
 import { useState, useEffect, useCallback } from 'react';
-import { Check, X, Loader2, Store, MailOpen } from 'lucide-react';
+import { Check, X, Loader2, Store, MailOpen, TrendingUp, CalendarCheck, Scissors } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 
 type Period = 'day' | 'month' | 'year' | 'all';
 
 interface Invitation {
   id: string;
-  barber_id: string;
+  barber_id?: string;
+  barber_user_id?: string;
   salon_user_id: string;
   status: string;
   commission_rate?: number | null;
@@ -21,6 +22,13 @@ interface Cut {
   service: string;
   date: string;
   invitationId: string;
+}
+
+interface BookingItem {
+  id: string;
+  created_at: string;
+  status: string;
+  barber_id?: string;
 }
 
 interface Props {
@@ -88,8 +96,9 @@ export function BarberRevenueView({ barberProfileId, showToast, hasSubscription,
   const [code, setCode] = useState('');
   const [codeError, setCodeError] = useState('');
   const [creatingCode, setCreatingCode] = useState(false);
+  const [barberPhoto, setBarberPhoto] = useState<string>('');
 
-  // ✅ Charge le code existant depuis profiles4.access_code
+  // Charge le code depuis profiles4.access_code
   const loadCode = useCallback(async () => {
     try {
       const { data, error: fetchError } = await supabase
@@ -98,33 +107,27 @@ export function BarberRevenueView({ barberProfileId, showToast, hasSubscription,
         .eq('id', barberProfileId)
         .maybeSingle();
 
-      if (fetchError) {
-        console.warn('[BarberRevenueView] Lecture code:', fetchError);
-        return;
-      }
-
+      if (fetchError) return;
       if (data?.access_code && String(data.access_code).trim().length > 0) {
         setCode(String(data.access_code));
       }
-    } catch (e) {
-      console.warn('[BarberRevenueView] Erreur lecture code:', e);
+    } catch {
+      // ignore
     }
   }, [barberProfileId]);
 
-  // ✅ Crée/génère le code via la fonction RPC generate_my_barber_code
+  // Génère le code via la fonction RPC generate_my_barber_code
   const createCode = async () => {
     setCodeError('');
     setCreatingCode(true);
     try {
       const { data, error: rpcError } = await supabase.rpc('generate_my_barber_code');
       if (rpcError || !data) {
-        console.error('[BarberRevenueView] RPC generate_my_barber_code:', rpcError);
         setCodeError("Le code n'a pas pu être créé. Réessayez.");
       } else {
         setCode(String(data));
       }
-    } catch (e) {
-      console.error('[BarberRevenueView] Erreur createCode:', e);
+    } catch {
       setCodeError("Le code n'a pas pu être créé. Réessayez.");
     } finally {
       setCreatingCode(false);
@@ -135,22 +138,26 @@ export function BarberRevenueView({ barberProfileId, showToast, hasSubscription,
     setLoading(true);
     setError('');
     try {
+      // 1. Invitations : on cherche par barber_user_id
       const { data, error: invError } = await supabase
         .from('barber_invitations')
-        .select('*, barbers(name)')
+        .select('*, barbers(name, photo)')
         .eq('barber_user_id', barberProfileId)
         .in('status', ['pending', 'active']);
       if (invError) throw invError;
 
       const rows = (data || []) as any[];
+
+      // 2. Récupérer les noms de salons
       const salonNames: Record<string, string> = {};
-      if (rows.length > 0) {
+      const salonIds = [...new Set(rows.map((r) => r.salon_user_id).filter(Boolean))];
+      if (salonIds.length > 0) {
         const { data: salons } = await supabase
           .from('profiles_v3')
           .select('id, salon_name, full_name')
-          .in('id', rows.map((r) => r.salon_user_id));
+          .in('id', salonIds);
         (salons || []).forEach((s: any) => {
-          salonNames[s.id] = s.salon_name || s.full_name;
+          salonNames[s.id] = s.salon_name || s.full_name || 'Salon';
         });
       }
 
@@ -164,16 +171,43 @@ export function BarberRevenueView({ barberProfileId, showToast, hasSubscription,
       });
       setInvitations(list);
 
+      // 3. Photo du barber (pour l'affichage)
+      try {
+        const { data: barberRow } = await supabase
+          .from('barbers')
+          .select('photo')
+          .eq('barber_user_id', barberProfileId)
+          .maybeSingle();
+        if (barberRow?.photo) setBarberPhoto(barberRow.photo);
+      } catch {
+        // ignore
+      }
+
+      // 4. Coupes : transactions par barberName + salon_user_id
       const active = list.filter((i) => i.status === 'active');
       setCuts((await Promise.all(active.map(fetchCuts))).flat());
 
+      // 5. Réservations : bookings du barber (status confirmed)
       if (active.length > 0) {
-        const { data: bookings, error: bkError } = await supabase
-          .from('bookings')
-          .select('created_at')
-          .in('barber_id', active.map((i) => i.barber_id))
-          .eq('status', 'confirmed');
-        if (bkError) console.warn('Réservations non lues :', bkError);
+        const barberIds = active.map((i) => i.barber_id).filter(Boolean) as string[];
+        let bookings: any[] = [];
+        if (barberIds.length > 0) {
+          const { data: bk, error: bkError } = await supabase
+            .from('bookings')
+            .select('id, created_at, status, barber_id')
+            .in('barber_id', barberIds)
+            .eq('status', 'confirmed');
+          if (!bkError && bk) bookings = bk;
+        }
+        // Fallback : bookings par barber_user_id si la colonne existe
+        if (bookings.length === 0) {
+          const { data: bk2, error: bk2Error } = await supabase
+            .from('bookings')
+            .select('id, created_at, status, barber_id')
+            .eq('barber_user_id', barberProfileId)
+            .eq('status', 'confirmed');
+          if (!bk2Error && bk2) bookings = bk2;
+        }
         setBookingDates((bookings || []).map((b: any) => b.created_at));
       } else {
         setBookingDates([]);
@@ -243,6 +277,7 @@ export function BarberRevenueView({ barberProfileId, showToast, hasSubscription,
         </div>
       )}
 
+      {/* Code d'invitation */}
       <div className="bg-zinc-900 border border-zinc-700 rounded-2xl p-4">
         <p className="text-white font-semibold">Mon code d'invitation</p>
         <p className="text-zinc-400 text-sm mb-3">Donnez ce code à votre salon pour qu'il vous invite.</p>
@@ -263,6 +298,7 @@ export function BarberRevenueView({ barberProfileId, showToast, hasSubscription,
         </button>
       </div>
 
+      {/* Invitations en attente */}
       {pending.map((inv) => (
         <div key={inv.id} className="bg-amber-950/40 border border-amber-700/50 rounded-2xl p-4">
           <p className="text-white font-semibold">{inv.salonName} vous invite</p>
@@ -306,9 +342,18 @@ export function BarberRevenueView({ barberProfileId, showToast, hasSubscription,
 
       {hasSubscription && active.length > 0 && (
         <>
-          <p className="text-zinc-400 text-sm flex items-center gap-2">
-            <Store className="w-4 h-4" /> {active.map((i) => i.salonName).join(', ')}
-          </p>
+          <div className="flex items-center gap-3">
+            {barberPhoto ? (
+              <img src={barberPhoto} alt="Photo" className="w-10 h-10 rounded-full object-cover border border-zinc-700" />
+            ) : (
+              <div className="w-10 h-10 rounded-full bg-zinc-800 flex items-center justify-center">
+                <Scissors className="w-5 h-5 text-zinc-400" />
+              </div>
+            )}
+            <p className="text-zinc-400 text-sm flex items-center gap-2">
+              <Store className="w-4 h-4" /> {active.map((i) => i.salonName).join(', ')}
+            </p>
+          </div>
 
           <div className="grid grid-cols-4 gap-1 bg-zinc-900 p-1 rounded-xl">
             {PERIODS.map((p) => (
@@ -324,31 +369,36 @@ export function BarberRevenueView({ barberProfileId, showToast, hasSubscription,
             ))}
           </div>
 
-          <div className="bg-green-950 border border-green-700 rounded-2xl p-4">
-            <p className="text-green-200 text-sm">Revenus générés</p>
-            <p className="text-white text-3xl font-bold">{formatCFA(total)}</p>
-            {hasRate && <p className="text-green-300 text-sm mt-1">Ma part : {formatCFA(share)}</p>}
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div className="bg-zinc-900 border border-zinc-700 rounded-2xl p-4">
-              <p className="text-zinc-400 text-xs">Prestations</p>
-              <p className="text-white text-xl font-bold">{shown.length}</p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="bg-green-950 border border-green-700 rounded-2xl p-4">
+              <p className="text-green-200 text-sm flex items-center gap-1">
+                <TrendingUp className="w-4 h-4" /> Revenus générés
+              </p>
+              <p className="text-white text-3xl font-bold">{formatCFA(total)}</p>
+              {hasRate && <p className="text-green-300 text-sm mt-1">Ma part : {formatCFA(share)}</p>}
             </div>
-            <div className="bg-zinc-900 border border-zinc-700 rounded-2xl p-4">
-              <p className="text-zinc-400 text-xs">Réservations confirmées</p>
-              <p className="text-white text-xl font-bold">{bookingCount}</p>
+
+            <div className="bg-zinc-900 border border-zinc-700 rounded-2xl p-4 flex flex-col justify-between">
+              <p className="text-zinc-400 text-xs flex items-center gap-1">
+                <CalendarCheck className="w-4 h-4" /> Réservations confirmées
+              </p>
+              <p className="text-white text-3xl font-bold">{bookingCount}</p>
             </div>
           </div>
 
           <div className="bg-zinc-900 border border-zinc-700 rounded-2xl p-4">
-            <h3 className="text-white font-bold text-sm mb-3">Détail</h3>
+            <p className="text-zinc-400 text-xs mb-1">Coupes / Prestations</p>
+            <p className="text-white text-xl font-bold">{shown.length}</p>
+          </div>
+
+          <div className="bg-zinc-900 border border-zinc-700 rounded-2xl p-4">
+            <h3 className="text-white font-bold text-sm mb-3">Détail des prestations</h3>
             {shown.length === 0 ? (
               <p className="text-zinc-500 text-sm">Aucune prestation sur cette période.</p>
             ) : (
               <div className="space-y-2 max-h-80 overflow-y-auto">
                 {shown.map((c) => (
-                  <div key={`${c.invitationId}-${c.id}`} className="flex justify-between gap-3 text-sm">
+                  <div key={`${c.invitationId}-${c.id}`} className="flex justify-between gap-3 text-sm border-b border-zinc-800 pb-2 last:border-0">
                     <div className="min-w-0">
                       <p className="text-white truncate">{c.service}</p>
                       <p className="text-zinc-500 text-xs">{new Date(c.date).toLocaleString('fr-FR')}</p>

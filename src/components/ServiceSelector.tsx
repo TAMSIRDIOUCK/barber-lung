@@ -148,8 +148,7 @@ function EditModal({ item, type, onSave, onClose }: {
   );
 }
 
-// ✅ Modal d'invitation : utilise check_barber_code (SECURITY DEFINER)
-// et met à jour barber_user_id (pas user_id qui est le salon)
+// ✅ Modal d'invitation : utilise check_barber_code + link_barber_to_salon
 function InviteBarberModal({ userId, barberName, barberId, onClose, onSuccess }: {
   userId: string; barberName?: string; barberId?: string; onClose: () => void; onSuccess?: () => void;
 }) {
@@ -164,7 +163,7 @@ function InviteBarberModal({ userId, barberName, barberId, onClose, onSuccess }:
     setError('');
 
     try {
-      // 1. Appel de la fonction RPC SECURITY DEFINER qui lit profiles4 sans déclencher les RLS
+      // 1. Vérifier le code dans profiles4 (via SECURITY DEFINER)
       const { data: barberUserId, error: rpcError } = await supabase
         .rpc('check_barber_code', { p_code: trimmed });
 
@@ -176,59 +175,14 @@ function InviteBarberModal({ userId, barberName, barberId, onClose, onSuccess }:
         return;
       }
 
-      // 2. Lier le coiffeur existant dans barbers via barber_user_id (ne touche PAS à user_id = salon)
-      if (barberId) {
-        const { data: updated, error: upErr } = await supabase
-          .from('barbers')
-          .update({ barber_user_id: barberUserId })
-          .eq('id', barberId)
-          .select('id');
+      // 2. Lier le barber au salon (met à jour barbers.barber_user_id ET crée/active l'invitation)
+      const { error: linkErr } = await supabase.rpc('link_barber_to_salon', {
+        p_barber_row_id: barberId || '00000000-0000-0000-0000-000000000000',
+        p_barber_user_id: barberUserId,
+        p_salon_user_id: userId,
+      });
 
-        if (upErr) throw upErr;
-        if (!updated || updated.length === 0) {
-          throw new Error("Impossible de lier le coiffeur (droits Supabase)");
-        }
-      } else {
-        const { data: existing } = await supabase
-          .from('barbers')
-          .select('id')
-          .eq('barber_user_id', barberUserId)
-          .eq('user_id', userId)
-          .maybeSingle();
-
-        if (!existing) {
-          const { error: insErr } = await supabase.from('barbers').insert([{
-            user_id: userId,                  // salon propriétaire
-            barber_user_id: barberUserId,     // compte du barber
-            name: barberName || 'Barber',
-            created_at: new Date().toISOString(),
-          }]);
-          if (insErr) throw insErr;
-        }
-      }
-
-      // 3. Mettre à jour l'invitation si la table barber_invitations existe
-      try {
-        const { data: invRows } = await supabase
-          .from('barber_invitations')
-          .select('*')
-          .limit(1);
-
-        if (invRows && invRows.length > 0) {
-          const keys = Object.keys(invRows[0]);
-          const codeColCandidates = ['invite_code', 'code', 'access_code', 'invitation_code', 'barber_code'];
-          const codeCol = codeColCandidates.find((c) => keys.includes(c));
-          if (codeCol) {
-            const updatePayload: Record<string, any> = {};
-            if (keys.includes('status')) updatePayload.status = 'active';
-            if (keys.includes('accepted_at')) updatePayload.accepted_at = new Date().toISOString();
-            if (keys.includes('salon_user_id')) updatePayload.salon_user_id = userId;
-            await supabase.from('barber_invitations').update(updatePayload).ilike(codeCol, trimmed);
-          }
-        }
-      } catch {
-        // Table barber_invitations optionnelle
-      }
+      if (linkErr) throw linkErr;
 
       onSuccess?.();
       onClose();
