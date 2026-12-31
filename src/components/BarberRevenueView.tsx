@@ -24,13 +24,6 @@ interface Cut {
   invitationId: string;
 }
 
-interface BookingItem {
-  id: string;
-  created_at: string;
-  status: string;
-  barber_id?: string;
-}
-
 interface Props {
   barberProfileId: string;
   showToast?: (msg: string) => void;
@@ -59,7 +52,6 @@ const inPeriod = (date: string, period: Period) => {
   return period === 'month' || d.getDate() === now.getDate();
 };
 
-// Lit toutes les prestations d'un coiffeur (Supabase limite chaque requête à 1000 lignes)
 async function fetchCuts(inv: Invitation): Promise<Cut[]> {
   const cuts: Cut[] = [];
   for (let from = 0; ; from += PAGE_SIZE) {
@@ -98,25 +90,19 @@ export function BarberRevenueView({ barberProfileId, showToast, hasSubscription,
   const [creatingCode, setCreatingCode] = useState(false);
   const [barberPhoto, setBarberPhoto] = useState<string>('');
 
-  // Charge le code depuis profiles4.access_code
+  // ✅ Lecture du code via RPC SECURITY DEFINER (plus de requête directe sur profiles4)
   const loadCode = useCallback(async () => {
     try {
-      const { data, error: fetchError } = await supabase
-        .from('profiles4')
-        .select('access_code')
-        .eq('id', barberProfileId)
-        .maybeSingle();
-
-      if (fetchError) return;
-      if (data?.access_code && String(data.access_code).trim().length > 0) {
-        setCode(String(data.access_code));
+      const { data, error: rpcError } = await supabase.rpc('get_my_barber_code');
+      if (rpcError) return;
+      if (data && String(data).trim().length > 0) {
+        setCode(String(data));
       }
     } catch {
       // ignore
     }
-  }, [barberProfileId]);
+  }, []);
 
-  // Génère le code via la fonction RPC generate_my_barber_code
   const createCode = async () => {
     setCodeError('');
     setCreatingCode(true);
@@ -138,7 +124,7 @@ export function BarberRevenueView({ barberProfileId, showToast, hasSubscription,
     setLoading(true);
     setError('');
     try {
-      // 1. Invitations : on cherche par barber_user_id
+      // 1. Invitations par barber_user_id
       const { data, error: invError } = await supabase
         .from('barber_invitations')
         .select('*, barbers(name, photo)')
@@ -148,7 +134,7 @@ export function BarberRevenueView({ barberProfileId, showToast, hasSubscription,
 
       const rows = (data || []) as any[];
 
-      // 2. Récupérer les noms de salons
+      // 2. Noms des salons
       const salonNames: Record<string, string> = {};
       const salonIds = [...new Set(rows.map((r) => r.salon_user_id).filter(Boolean))];
       if (salonIds.length > 0) {
@@ -171,7 +157,7 @@ export function BarberRevenueView({ barberProfileId, showToast, hasSubscription,
       });
       setInvitations(list);
 
-      // 3. Photo du barber (pour l'affichage)
+      // 3. Photo du barber
       try {
         const { data: barberRow } = await supabase
           .from('barbers')
@@ -183,11 +169,11 @@ export function BarberRevenueView({ barberProfileId, showToast, hasSubscription,
         // ignore
       }
 
-      // 4. Coupes : transactions par barberName + salon_user_id
+      // 4. Coupes via transactions
       const active = list.filter((i) => i.status === 'active');
       setCuts((await Promise.all(active.map(fetchCuts))).flat());
 
-      // 5. Réservations : bookings du barber (status confirmed)
+      // 5. Réservations
       if (active.length > 0) {
         const barberIds = active.map((i) => i.barber_id).filter(Boolean) as string[];
         let bookings: any[] = [];
@@ -198,15 +184,6 @@ export function BarberRevenueView({ barberProfileId, showToast, hasSubscription,
             .in('barber_id', barberIds)
             .eq('status', 'confirmed');
           if (!bkError && bk) bookings = bk;
-        }
-        // Fallback : bookings par barber_user_id si la colonne existe
-        if (bookings.length === 0) {
-          const { data: bk2, error: bk2Error } = await supabase
-            .from('bookings')
-            .select('id, created_at, status, barber_id')
-            .eq('barber_user_id', barberProfileId)
-            .eq('status', 'confirmed');
-          if (!bk2Error && bk2) bookings = bk2;
         }
         setBookingDates((bookings || []).map((b: any) => b.created_at));
       } else {
@@ -233,7 +210,7 @@ export function BarberRevenueView({ barberProfileId, showToast, hasSubscription,
         .eq('id', inv.id)
         .select('id');
       if (upError) throw upError;
-      if (!data || data.length === 0) throw new Error('Aucune ligne modifiée (droits Supabase)');
+      if (!data || data.length === 0) throw new Error('Aucune ligne modifiée');
       showToast?.(accept ? 'Invitation acceptée' : 'Invitation refusée');
       await load();
     } catch (e) {
@@ -277,7 +254,7 @@ export function BarberRevenueView({ barberProfileId, showToast, hasSubscription,
         </div>
       )}
 
-      {/* Code d'invitation */}
+      {/* Code */}
       <div className="bg-zinc-900 border border-zinc-700 rounded-2xl p-4">
         <p className="text-white font-semibold">Mon code d'invitation</p>
         <p className="text-zinc-400 text-sm mb-3">Donnez ce code à votre salon pour qu'il vous invite.</p>
@@ -298,7 +275,6 @@ export function BarberRevenueView({ barberProfileId, showToast, hasSubscription,
         </button>
       </div>
 
-      {/* Invitations en attente */}
       {pending.map((inv) => (
         <div key={inv.id} className="bg-amber-950/40 border border-amber-700/50 rounded-2xl p-4">
           <p className="text-white font-semibold">{inv.salonName} vous invite</p>
