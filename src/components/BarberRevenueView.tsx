@@ -90,7 +90,7 @@ export function BarberRevenueView({ barberProfileId, showToast, hasSubscription,
   const [creatingCode, setCreatingCode] = useState(false);
   const [barberPhoto, setBarberPhoto] = useState<string>('');
 
-  // ✅ Lecture du code via RPC SECURITY DEFINER (plus de requête directe sur profiles4)
+  // ✅ Lecture du code via RPC SECURITY DEFINER
   const loadCode = useCallback(async () => {
     try {
       const { data, error: rpcError } = await supabase.rpc('get_my_barber_code');
@@ -130,11 +130,34 @@ export function BarberRevenueView({ barberProfileId, showToast, hasSubscription,
         .select('*, barbers(name, photo)')
         .eq('barber_user_id', barberProfileId)
         .in('status', ['pending', 'active']);
-      if (invError) throw invError;
 
-      const rows = (data || []) as any[];
+      let rows: any[] = [];
+      if (!invError && data) {
+        rows = data as any[];
+      } else if (invError) {
+        console.warn('[BarberRevenueView] barber_invitations:', invError);
+      }
 
-      // 2. Noms des salons
+      // 2. ✅ Fallback : si aucune invitation, chercher dans barbers (barber_user_id)
+      if (rows.length === 0) {
+        const { data: bRows, error: bErr } = await supabase
+          .from('barbers')
+          .select('id, name, photo, user_id, barber_user_id')
+          .eq('barber_user_id', barberProfileId);
+
+        if (!bErr && bRows && bRows.length > 0) {
+          rows = (bRows as any[]).map((b) => ({
+            id: `fallback-${b.id}`,
+            barber_id: b.id,
+            barber_user_id: barberProfileId,
+            salon_user_id: b.user_id,
+            status: 'active',
+            barbers: { name: b.name, photo: b.photo },
+          }));
+        }
+      }
+
+      // 3. Noms des salons
       const salonNames: Record<string, string> = {};
       const salonIds = [...new Set(rows.map((r) => r.salon_user_id).filter(Boolean))];
       if (salonIds.length > 0) {
@@ -157,7 +180,7 @@ export function BarberRevenueView({ barberProfileId, showToast, hasSubscription,
       });
       setInvitations(list);
 
-      // 3. Photo du barber
+      // 4. Photo du barber
       try {
         const { data: barberRow } = await supabase
           .from('barbers')
@@ -169,11 +192,11 @@ export function BarberRevenueView({ barberProfileId, showToast, hasSubscription,
         // ignore
       }
 
-      // 4. Coupes via transactions
+      // 5. Coupes via transactions
       const active = list.filter((i) => i.status === 'active');
       setCuts((await Promise.all(active.map(fetchCuts))).flat());
 
-      // 5. Réservations
+      // 6. Réservations
       if (active.length > 0) {
         const barberIds = active.map((i) => i.barber_id).filter(Boolean) as string[];
         let bookings: any[] = [];
