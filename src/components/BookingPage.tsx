@@ -59,7 +59,6 @@ function getDeviceId(): string {
   return deviceId;
 }
 
-/** Horaires du coiffeur pour un jour donné (fallback salon si null) */
 function getHoursForDay(
   barber: Barber | null,
   salonHours: Record<string, OpeningHour>,
@@ -71,7 +70,6 @@ function getHoursForDay(
   return barber?.opening_hours?.[dayKey] ?? salonHours[dayKey] ?? null;
 }
 
-/** Le coiffeur travaille-t-il ce jour-là ? */
 function isBarberWorkingOnDate(
   barber: Barber,
   salonHours: Record<string, OpeningHour>,
@@ -82,27 +80,18 @@ function isBarberWorkingOnDate(
   return !!(hours && !hours.closed);
 }
 
-// ✅ Validation assouplie : accepte tous les numéros sénégalais (9 chiffres) et internationaux (+XXX...)
 function isValidPhoneNumber(raw: string): boolean {
   const digits = raw.replace(/\D/g, '');
   if (!digits) return false;
-
-  // Numéro Sénégal local : 9 chiffres (70/75/76/77/78...)
   if (digits.length === 9) return true;
-
-  // Numéro Sénégal avec indicatif : 221 + 9 chiffres = 12 chiffres
   if (digits.startsWith('221') && digits.length === 12) return true;
-
-  // Numéro international : 10 à 15 chiffres (norme E.164)
   if (digits.length >= 10 && digits.length <= 15) return true;
-
   return false;
 }
 
 const POLL_MS = 15000;
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
 const baseUrl = import.meta.env.VITE_APP_URL || window.location.origin;
-
 const FUNCTION_URL = `${supabaseUrl}/functions/v1/initiate-unitechpay-booking-payment`;
 
 export function BookingPage({ slug }: BookingPageProps) {
@@ -117,7 +106,6 @@ export function BookingPage({ slug }: BookingPageProps) {
   const [loadingSlots, setLoadingSlots] = useState(false);
   const [qrCodeUrl, setQrCodeUrl] = useState('');
   const [submitError, setSubmitError] = useState('');
-
   const [subscription, setSubscription] = useState<SubscriptionState | null>(null);
 
   const [step, setStep] = useState<'form' | 'pay' | 'success' | 'loading'>('form');
@@ -131,13 +119,11 @@ export function BookingPage({ slug }: BookingPageProps) {
     client_name: '', client_phone: '', eventService: null,
     barberId: null, barberName: '', date: '', time: '', note: '', paymentMethod: null,
   });
-
   const [form, setForm] = useState<BookingForm>(formRef.current);
 
-  useEffect(() => {
-    formRef.current = form;
-  }, [form]);
+  useEffect(() => { formRef.current = form; }, [form]);
 
+  // ── Chargement initial ──
   useEffect(() => {
     const load = async () => {
       setLoadingSettings(true);
@@ -169,6 +155,8 @@ export function BookingPage({ slug }: BookingPageProps) {
     load();
   }, [slug]);
 
+  const selectedBarber = barbers.find(b => b.id === form.barberId) || null;
+
   const isSlotTaken = useCallback(async (date: string, time: string, barberId: string | null) => {
     if (!settings) return false;
     let query = supabase
@@ -179,9 +167,7 @@ export function BookingPage({ slug }: BookingPageProps) {
       .eq('booking_time', `${time}:00`)
       .not('status', 'eq', 'cancelled');
 
-    if (barberId) {
-      query = query.eq('barber_id', barberId);
-    }
+    if (barberId) query = query.eq('barber_id', barberId);
     const { data, error } = await query.limit(1);
     if (error) {
       console.warn('Erreur vérification créneau:', error.message);
@@ -194,21 +180,14 @@ export function BookingPage({ slug }: BookingPageProps) {
     if (!booking?.id) return;
     if (smsSentRef.current.has(booking.id)) return;
     smsSentRef.current.add(booking.id);
-
     try {
-      const { error } = await supabase.functions.invoke('send-booking-confirmation', {
-        body: { record: booking },
-      });
-      if (error) {
-        console.error('❌ Erreur send-booking-confirmation:', error);
-      } else {
-        console.log('✅ send-booking-confirmation invoqué pour', booking.ticket_number);
-      }
+      await supabase.functions.invoke('send-booking-confirmation', { body: { record: booking } });
     } catch (err) {
       console.error('❌ Exception send-booking-confirmation:', err);
     }
   };
 
+  // ── Reprise paiement ──
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const resumeReq = params.get('request_id');
@@ -290,7 +269,6 @@ export function BookingPage({ slug }: BookingPageProps) {
 
       if (error) {
         if (error.code === '23505') {
-          console.log('La réservation existe déjà (créée par le webhook)');
           const { data: existing } = await supabase
             .from('bookings').select('*').eq('request_id', request.id).maybeSingle();
           return existing;
@@ -298,8 +276,6 @@ export function BookingPage({ slug }: BookingPageProps) {
         console.error('Erreur création background:', error);
         return null;
       }
-
-      console.log('✅ Réservation créée en arrière-plan:', newBooking.ticket_number);
       return newBooking;
     } catch (err) {
       console.error('Erreur createBookingInBackground:', err);
@@ -334,7 +310,6 @@ export function BookingPage({ slug }: BookingPageProps) {
     });
 
     saveToHistory(booking, qrData);
-
     setStep('success');
     window.history.replaceState({}, '', window.location.pathname);
   };
@@ -345,45 +320,54 @@ export function BookingPage({ slug }: BookingPageProps) {
       const { data: { session } } = await supabase.auth.getSession();
       const userId = session?.user?.id || null;
 
-      await supabase
-        .from('booking_history')
-        .upsert({
-          request_id: booking.request_id || booking.id,
-          booking_id: booking.is_fallback ? null : booking.id,
-          device_id: deviceId,
-          user_id: userId,
-          client_name: booking.client_name,
-          client_phone: booking.client_phone,
-          salon_user_id: booking.salon_user_id,
-          salon_name: settings?.salon_name || 'Mon Salon',
-          salon_slug: settings?.slug || 'salon',
-          service_name: booking.service_name,
-          service_price: booking.service_price,
-          barber_name: booking.barber_name || null,
-          barber_id: null,
-          booking_date: booking.booking_date,
-          booking_time: booking.booking_time,
-          ticket_number: booking.ticket_number,
-          qr_code_data: qrData,
-          payment_status: 'paid',
-        }, { onConflict: 'request_id', ignoreDuplicates: false });
+      await supabase.from('booking_history').upsert({
+        request_id: booking.request_id || booking.id,
+        booking_id: booking.is_fallback ? null : booking.id,
+        device_id: deviceId,
+        user_id: userId,
+        client_name: booking.client_name,
+        client_phone: booking.client_phone,
+        salon_user_id: booking.salon_user_id,
+        salon_name: settings?.salon_name || 'Mon Salon',
+        salon_slug: settings?.slug || 'salon',
+        service_name: booking.service_name,
+        service_price: booking.service_price,
+        barber_name: booking.barber_name || null,
+        barber_id: null,
+        booking_date: booking.booking_date,
+        booking_time: booking.booking_time,
+        ticket_number: booking.ticket_number,
+        qr_code_data: qrData,
+        payment_status: 'paid',
+      }, { onConflict: 'request_id', ignoreDuplicates: false });
     } catch (err) {
       console.error('Erreur saveToHistory:', err);
     }
   };
 
-  const selectedBarber = barbers.find(b => b.id === form.barberId) || null;
-
+  // ✅ CORRECTION : refreshSlots fiable avec le coiffeur courant
   const refreshSlots = useCallback(async (silent = false) => {
-    if (!form.date || !settings) return;
+    if (!form.date || !settings) {
+      setAvailableSlots([]);
+      setBookedSlots([]);
+      return;
+    }
     if (!silent) setLoadingSlots(true);
     try {
+      // Horaires : coiffeur sélectionné → sinon salon
       const hours = getHoursForDay(selectedBarber, settings.opening_hours, form.date);
       if (!hours || hours.closed) {
-        setAvailableSlots([]); setBookedSlots([]); return;
+        setAvailableSlots([]); setBookedSlots([]);
+        return;
       }
-      let allSlots = generateTimeSlots(hours.open, hours.close, settings.booking_interval_minutes || 90, 60);
+      let allSlots = generateTimeSlots(
+        hours.open,
+        hours.close,
+        settings.booking_interval_minutes || 90,
+        60
+      );
 
+      // Filtre les créneaux passés si aujourd'hui
       const now = new Date();
       const todayStr = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
       if (form.date === todayStr) {
@@ -394,8 +378,7 @@ export function BookingPage({ slug }: BookingPageProps) {
         });
       }
 
-      let taken: string[] = [];
-
+      // Récupère les réservations du salon à cette date
       const { data: bkgs, error } = await supabase
         .from('bookings')
         .select('booking_time, barber_id')
@@ -406,29 +389,41 @@ export function BookingPage({ slug }: BookingPageProps) {
       if (error) console.warn('Erreur chargement créneaux:', error.message);
 
       const rows = bkgs || [];
-      taken = rows
-        .filter(b =>
-          !form.barberId ||
-          b.barber_id === form.barberId ||
-          b.barber_id === null ||
-          true
-        )
+
+      // ✅ Filtre correct : si un coiffeur est sélectionné,
+      //    on bloque seulement les créneaux pris par CE coiffeur (ou non attribués).
+      //    Sinon on bloque tous les créneaux pris par n'importe qui.
+      const taken = rows
+        .filter(b => {
+          if (!form.barberId) return true; // aucun coiffeur choisi : tout est bloquant
+          if (b.barber_id === null) return true; // réservation sans coiffeur = bloquant pour tous
+          return b.barber_id === form.barberId;
+        })
         .map(b => normalizeTime(b.booking_time));
 
-      taken = [...new Set(taken)];
+      const takenUnique = [...new Set(taken)];
 
-      setBookedSlots(taken);
-      setAvailableSlots(allSlots.filter(s => !taken.includes(s)));
+      setBookedSlots(takenUnique);
+      setAvailableSlots(allSlots.filter(s => !takenUnique.includes(s)));
 
-      if (form.time && (taken.includes(form.time) || !allSlots.includes(form.time))) {
+      // Si le créneau sélectionné n'est plus dispo, on le retire
+      if (form.time && (takenUnique.includes(form.time) || !allSlots.includes(form.time))) {
         setForm(prev => ({ ...prev, time: '' }));
       }
-    } catch (err) { console.error(err); }
-    finally { if (!silent) setLoadingSlots(false); }
-  }, [form.date, settings, form.time, form.barberId, selectedBarber]);
+    } catch (err) {
+      console.error('refreshSlots:', err);
+      setAvailableSlots([]);
+    } finally {
+      if (!silent) setLoadingSlots(false);
+    }
+  }, [form.date, form.barberId, form.time, settings, selectedBarber]);
 
-  useEffect(() => { refreshSlots(); }, [refreshSlots]);
+  // ✅ Déclencheur : recharge dès que date, coiffeur ou service change
+  useEffect(() => {
+    refreshSlots(false);
+  }, [form.date, form.barberId, form.eventService?.id, refreshSlots]);
 
+  // ✅ Reset coiffeur si pas disponible ce jour
   useEffect(() => {
     if (!form.date || !form.barberId) return;
     const barber = barbers.find(b => b.id === form.barberId);
@@ -438,12 +433,13 @@ export function BookingPage({ slug }: BookingPageProps) {
     }
   }, [form.date, form.barberId, barbers, settings]);
 
+  // ✅ Polling créneaux (toutes les 15s)
   useEffect(() => {
     const id = setInterval(() => {
-      if (form.date && settings && !loadingSlots) refreshSlots(true);
+      if (form.date && settings) refreshSlots(true);
     }, POLL_MS);
     return () => clearInterval(id);
-  }, [form.date, settings, loadingSlots, refreshSlots]);
+  }, [form.date, settings, refreshSlots]);
 
   const todayISO = new Date().toISOString().split('T')[0];
   const maxDateISO = (() => {
@@ -560,9 +556,7 @@ export function BookingPage({ slug }: BookingPageProps) {
         .select()
         .single();
 
-      if (error || !reqRow) {
-        throw new Error(error?.message || 'Erreur création de la demande');
-      }
+      if (error || !reqRow) throw new Error(error?.message || 'Erreur création de la demande');
 
       setRequestId(reqRow.id);
 
@@ -593,12 +587,8 @@ export function BookingPage({ slug }: BookingPageProps) {
       const data = await res.json();
 
       if (data.success && data.checkout_url) {
-        if (paymentWindow) {
-          paymentWindow.location.href = data.checkout_url;
-        } else {
-          window.location.href = data.checkout_url;
-          return;
-        }
+        if (paymentWindow) paymentWindow.location.href = data.checkout_url;
+        else window.location.href = data.checkout_url;
         return;
       }
 
@@ -626,12 +616,11 @@ export function BookingPage({ slug }: BookingPageProps) {
     setForm({ client_name: '', client_phone: '', eventService: null, barberId: null, barberName: '', date: '', time: '', note: '', paymentMethod: null });
     setBookingData(null); setStep('form'); setQrCodeUrl(''); setRequestId(null);
     setSubmitError(''); setErrors({});
-    setTimeout(() => refreshSlots(false), 300);
   };
 
   const allSlots = [...new Set([...availableSlots, ...bookedSlots])].sort();
-  const noSlots = !!(form.date && form.barberId && availableSlots.length === 0 && !loadingSlots);
-  const isDisabled = submitting || loadingSlots || (form.date && noSlots) || (!form.barberId && barbers.length > 0) || !form.time;
+  const noSlots = !!(form.date && availableSlots.length === 0 && !loadingSlots);
+  const isDisabled = submitting || loadingSlots || noSlots || !form.time;
 
   const formatCFA = (v: number) => v.toLocaleString('fr-FR') + ' CFA';
 
@@ -717,12 +706,7 @@ export function BookingPage({ slug }: BookingPageProps) {
                     <QrCode className="w-5 h-5 text-blue-600" />
                     <p className="text-[10px] sm:text-xs font-semibold text-blue-600">QR Code à présenter au salon (faites une capture)</p>
                   </div>
-                  <img
-                    src={qrCodeUrl}
-                    alt="QR Code"
-                    className="w-40 h-40 sm:w-48 sm:h-48 mx-auto border-2 border-blue-300 rounded-lg"
-                  />
-
+                  <img src={qrCodeUrl} alt="QR Code" className="w-40 h-40 sm:w-48 sm:h-48 mx-auto border-2 border-blue-300 rounded-lg" />
                   <div className="mt-3 bg-zinc-50 border border-zinc-200 rounded-lg py-2 px-2">
                     <p className="text-[10px] text-zinc-500 uppercase tracking-wide">Montant reçu par le salon</p>
                     <p className="text-black font-black text-lg sm:text-xl break-words">{formatCFA(netAmount)}</p>
@@ -849,7 +833,6 @@ export function BookingPage({ slug }: BookingPageProps) {
                   {barbers.map((b) => {
                     const working = !form.date || isBarberWorkingOnDate(b, settings.opening_hours || {}, form.date);
                     const isSelected = form.barberId === b.id;
-
                     return (
                       <button
                         key={b.id}
@@ -873,14 +856,8 @@ export function BookingPage({ slug }: BookingPageProps) {
                           )}
                         </div>
                         <div className="min-w-0">
-                          <p className={`text-xs font-semibold break-words ${working ? 'text-white' : 'text-zinc-500'}`}>
-                            {b.name}
-                          </p>
-                          {!working && (
-                            <p className="text-[10px] text-red-400 font-medium mt-0.5">
-                              Indisponible ce jour
-                            </p>
-                          )}
+                          <p className={`text-xs font-semibold break-words ${working ? 'text-white' : 'text-zinc-500'}`}>{b.name}</p>
+                          {!working && <p className="text-[10px] text-red-400 font-medium mt-0.5">Indisponible ce jour</p>}
                         </div>
                       </button>
                     );
@@ -906,7 +883,8 @@ export function BookingPage({ slug }: BookingPageProps) {
               {errors.date && <p className="text-red-400 text-xs mt-1">{errors.date}</p>}
             </div>
 
-            {form.date && form.barberId && (
+            {/* ✅ Créneaux affichés dès que date est choisie */}
+            {form.date && (
               <div>
                 <div className="flex items-center justify-between mb-2">
                   <label className="text-white text-sm font-semibold flex items-center gap-2">
@@ -928,7 +906,10 @@ export function BookingPage({ slug }: BookingPageProps) {
                 ) : noSlots ? (
                   <div className="bg-yellow-500/10 border border-yellow-500/40 rounded-xl p-4 text-center">
                     <XCircle className="w-6 h-6 text-yellow-400 mx-auto mb-2" />
-                    <p className="text-yellow-300 text-sm">Aucun créneau disponible pour ce coiffeur à cette date.</p>
+                    <p className="text-yellow-300 text-sm">
+                      Aucun créneau disponible pour cette date
+                      {form.barberId ? ' avec ce coiffeur' : ''}.
+                    </p>
                   </div>
                 ) : (
                   <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
@@ -983,9 +964,7 @@ export function BookingPage({ slug }: BookingPageProps) {
                   }`}
                 />
                 {errors.client_phone && <p className="text-red-400 text-xs">{errors.client_phone}</p>}
-                <p className="text-zinc-500 text-[11px]">
-                  Tous les numéros sont acceptés (77, 78, 70, 75, 76, etc.).
-                </p>
+                <p className="text-zinc-500 text-[11px]">Tous les numéros sont acceptés (77, 78, 70, 75, 76, etc.).</p>
                 <textarea
                   placeholder="Note (optionnel)"
                   value={form.note}
@@ -1073,9 +1052,7 @@ export function BookingPage({ slug }: BookingPageProps) {
               className="w-full min-h-[52px] bg-white text-black font-bold py-4 rounded-xl text-base hover:bg-zinc-200 transition disabled:opacity-30 disabled:cursor-not-allowed flex items-center justify-center gap-2"
             >
               {submitting ? (
-                <>
-                  <Loader className="w-4 h-4 animate-spin" /> Traitement...
-                </>
+                <><Loader className="w-4 h-4 animate-spin" /> Traitement...</>
               ) : (
                 <>Payer {formatCFA(form.eventService.price)}</>
               )}
