@@ -107,6 +107,7 @@ export function BookingPage({ slug }: BookingPageProps) {
   const [qrCodeUrl, setQrCodeUrl] = useState('');
   const [submitError, setSubmitError] = useState('');
   const [subscription, setSubscription] = useState<SubscriptionState | null>(null);
+  const [barberUnavailable, setBarberUnavailable] = useState(false);
 
   const [step, setStep] = useState<'form' | 'pay' | 'success' | 'loading'>('form');
   const [bookingData, setBookingData] = useState<any>(null);
@@ -345,21 +346,38 @@ export function BookingPage({ slug }: BookingPageProps) {
     }
   };
 
-  // ✅ CORRECTION : refreshSlots fiable avec le coiffeur courant
+  // ✅ refreshSlots : ne désélectionne JAMAIS le coiffeur, affiche un état "indisponible"
   const refreshSlots = useCallback(async (silent = false) => {
     if (!form.date || !settings) {
       setAvailableSlots([]);
       setBookedSlots([]);
+      setBarberUnavailable(false);
       return;
     }
     if (!silent) setLoadingSlots(true);
     try {
-      // Horaires : coiffeur sélectionné → sinon salon
       const hours = getHoursForDay(selectedBarber, settings.opening_hours, form.date);
-      if (!hours || hours.closed) {
-        setAvailableSlots([]); setBookedSlots([]);
+
+      // ✅ Si un coiffeur est sélectionné et qu'il ne travaille pas ce jour :
+      //    on NE désélectionne PAS le coiffeur, on marque simplement "indisponible"
+      if (selectedBarber && (!hours || hours.closed)) {
+        setBarberUnavailable(true);
+        setAvailableSlots([]);
+        setBookedSlots([]);
+        if (form.time) setForm(prev => ({ ...prev, time: '' }));
         return;
       }
+
+      if (!hours || hours.closed) {
+        setBarberUnavailable(false);
+        setAvailableSlots([]);
+        setBookedSlots([]);
+        if (form.time) setForm(prev => ({ ...prev, time: '' }));
+        return;
+      }
+
+      setBarberUnavailable(false);
+
       let allSlots = generateTimeSlots(
         hours.open,
         hours.close,
@@ -378,7 +396,6 @@ export function BookingPage({ slug }: BookingPageProps) {
         });
       }
 
-      // Récupère les réservations du salon à cette date
       const { data: bkgs, error } = await supabase
         .from('bookings')
         .select('booking_time, barber_id')
@@ -390,13 +407,10 @@ export function BookingPage({ slug }: BookingPageProps) {
 
       const rows = bkgs || [];
 
-      // ✅ Filtre correct : si un coiffeur est sélectionné,
-      //    on bloque seulement les créneaux pris par CE coiffeur (ou non attribués).
-      //    Sinon on bloque tous les créneaux pris par n'importe qui.
       const taken = rows
         .filter(b => {
-          if (!form.barberId) return true; // aucun coiffeur choisi : tout est bloquant
-          if (b.barber_id === null) return true; // réservation sans coiffeur = bloquant pour tous
+          if (!form.barberId) return true;
+          if (b.barber_id === null) return true;
           return b.barber_id === form.barberId;
         })
         .map(b => normalizeTime(b.booking_time));
@@ -406,7 +420,6 @@ export function BookingPage({ slug }: BookingPageProps) {
       setBookedSlots(takenUnique);
       setAvailableSlots(allSlots.filter(s => !takenUnique.includes(s)));
 
-      // Si le créneau sélectionné n'est plus dispo, on le retire
       if (form.time && (takenUnique.includes(form.time) || !allSlots.includes(form.time))) {
         setForm(prev => ({ ...prev, time: '' }));
       }
@@ -423,17 +436,7 @@ export function BookingPage({ slug }: BookingPageProps) {
     refreshSlots(false);
   }, [form.date, form.barberId, form.eventService?.id, refreshSlots]);
 
-  // ✅ Reset coiffeur si pas disponible ce jour
-  useEffect(() => {
-    if (!form.date || !form.barberId) return;
-    const barber = barbers.find(b => b.id === form.barberId);
-    if (!barber) return;
-    if (!isBarberWorkingOnDate(barber, settings?.opening_hours || {}, form.date)) {
-      setForm(prev => ({ ...prev, barberId: null, barberName: '', time: '' }));
-    }
-  }, [form.date, form.barberId, barbers, settings]);
-
-  // ✅ Polling créneaux (toutes les 15s)
+  // ✅ Polling créneaux
   useEffect(() => {
     const id = setInterval(() => {
       if (form.date && settings) refreshSlots(true);
@@ -468,6 +471,12 @@ export function BookingPage({ slug }: BookingPageProps) {
     if (!validate() || !settings) return;
     if (subscription && !subscription.isActive) {
       setSubmitError('⛔ Les réservations sont désactivées pour ce salon (abonnement inactif).');
+      return;
+    }
+
+    // ✅ Blocage si le coiffeur sélectionné est indisponible ce jour
+    if (selectedBarber && barberUnavailable) {
+      setSubmitError('⛔ Ce coiffeur n\'est pas disponible à cette date. Choisissez une autre date ou un autre coiffeur.');
       return;
     }
 
@@ -615,12 +624,12 @@ export function BookingPage({ slug }: BookingPageProps) {
   const resetForm = () => {
     setForm({ client_name: '', client_phone: '', eventService: null, barberId: null, barberName: '', date: '', time: '', note: '', paymentMethod: null });
     setBookingData(null); setStep('form'); setQrCodeUrl(''); setRequestId(null);
-    setSubmitError(''); setErrors({});
+    setSubmitError(''); setErrors({}); setBarberUnavailable(false);
   };
 
   const allSlots = [...new Set([...availableSlots, ...bookedSlots])].sort();
-  const noSlots = !!(form.date && availableSlots.length === 0 && !loadingSlots);
-  const isDisabled = submitting || loadingSlots || noSlots || !form.time;
+  const noSlots = !!(form.date && !barberUnavailable && availableSlots.length === 0 && !loadingSlots);
+  const isDisabled = submitting || loadingSlots || noSlots || barberUnavailable || !form.time;
 
   const formatCFA = (v: number) => v.toLocaleString('fr-FR') + ' CFA';
 
@@ -833,17 +842,24 @@ export function BookingPage({ slug }: BookingPageProps) {
                   {barbers.map((b) => {
                     const working = !form.date || isBarberWorkingOnDate(b, settings.opening_hours || {}, form.date);
                     const isSelected = form.barberId === b.id;
+
                     return (
                       <button
                         key={b.id}
-                        disabled={!working}
-                        onClick={() => working && setForm(prev => ({ ...prev, barberId: b.id, barberName: b.name, time: '' }))}
+                        onClick={() => setForm(prev => ({
+                          ...prev,
+                          barberId: b.id,
+                          barberName: b.name,
+                          time: '',
+                        }))}
                         className={`relative flex items-center gap-2 p-3 rounded-xl border-2 transition text-left ${
-                          !working
-                            ? 'border-zinc-800 bg-zinc-900/50 opacity-50 cursor-not-allowed'
-                            : isSelected
+                          isSelected
+                            ? working
                               ? 'border-white bg-zinc-800'
-                              : 'border-zinc-700 bg-zinc-900 hover:border-zinc-500'
+                              : 'border-amber-500 bg-amber-950/30'
+                            : working
+                              ? 'border-zinc-700 bg-zinc-900 hover:border-zinc-500'
+                              : 'border-zinc-800 bg-zinc-900/50 opacity-60'
                         }`}
                       >
                         <div className="w-10 h-10 rounded-full bg-zinc-700 overflow-hidden flex-shrink-0">
@@ -856,8 +872,19 @@ export function BookingPage({ slug }: BookingPageProps) {
                           )}
                         </div>
                         <div className="min-w-0">
-                          <p className={`text-xs font-semibold break-words ${working ? 'text-white' : 'text-zinc-500'}`}>{b.name}</p>
-                          {!working && <p className="text-[10px] text-red-400 font-medium mt-0.5">Indisponible ce jour</p>}
+                          <p className={`text-xs font-semibold break-words ${isSelected ? 'text-white' : working ? 'text-white' : 'text-zinc-500'}`}>
+                            {b.name}
+                          </p>
+                          {!working && (
+                            <p className="text-[10px] text-amber-400 font-medium mt-0.5">
+                              Indisponible ce jour
+                            </p>
+                          )}
+                          {isSelected && working && (
+                            <p className="text-[10px] text-green-400 font-medium mt-0.5">
+                              Sélectionné
+                            </p>
+                          )}
                         </div>
                       </button>
                     );
@@ -883,8 +910,23 @@ export function BookingPage({ slug }: BookingPageProps) {
               {errors.date && <p className="text-red-400 text-xs mt-1">{errors.date}</p>}
             </div>
 
-            {/* ✅ Créneaux affichés dès que date est choisie */}
-            {form.date && (
+            {/* ✅ Message si le coiffeur sélectionné est indisponible à cette date */}
+            {form.date && selectedBarber && barberUnavailable && (
+              <div className="bg-amber-500/10 border border-amber-500/40 rounded-xl p-4 flex items-start gap-3">
+                <AlertCircle className="w-5 h-5 text-amber-400 flex-shrink-0 mt-0.5" />
+                <div className="flex-1 min-w-0">
+                  <p className="text-amber-300 text-sm font-semibold">
+                    {selectedBarber.name} n'est pas disponible à cette date
+                  </p>
+                  <p className="text-amber-200/80 text-xs mt-1">
+                    Changez de date ou choisissez un autre coiffeur.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {/* ✅ Créneaux affichés dès que date est choisie et coiffeur disponible */}
+            {form.date && !barberUnavailable && (
               <div>
                 <div className="flex items-center justify-between mb-2">
                   <label className="text-white text-sm font-semibold flex items-center gap-2">
